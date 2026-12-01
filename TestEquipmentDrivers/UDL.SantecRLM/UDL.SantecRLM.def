@@ -23,6 +23,10 @@ EXPORTS
     DriverSetDetector
     DriverGetDetectorCount
     DriverGetDetectorInfo
+    DriverBindRemoteDetector
+    DriverSetChannelRouteMode
+    DriverTakeReferenceOnRoutes
+    DriverGetLastFailedChannel
     DriverSetSwitchChannel
     DriverGetSwitchChannel
     DriverGetSwitchInfo

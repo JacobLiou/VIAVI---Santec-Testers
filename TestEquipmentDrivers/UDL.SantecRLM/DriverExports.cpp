@@ -311,6 +311,65 @@ DRIVER_C_API BOOL WINAPI DriverGetDetectorInfo(HANDLE hDriver, int detectorNum,
     catch (...) { return FALSE; }
 }
 
+DRIVER_C_API BOOL WINAPI DriverBindRemoteDetector(HANDLE hDriver,
+                                                  const char* preferredSerialUtf8)
+{
+    if (!hDriver) return FALSE;
+    try
+    {
+        CSantecDriver* santec = dynamic_cast<CSantecDriver*>(ToDriver(hDriver));
+        if (!santec) return FALSE;
+        return santec->BindRemoteDetector(preferredSerialUtf8) ? TRUE : FALSE;
+    }
+    catch (...) { return FALSE; }
+}
+
+DRIVER_C_API BOOL WINAPI DriverSetChannelRouteMode(HANDLE hDriver, int routeMode,
+                                                   int externalSwitchNum)
+{
+    if (!hDriver) return FALSE;
+    try
+    {
+        CSantecDriver* santec = dynamic_cast<CSantecDriver*>(ToDriver(hDriver));
+        if (!santec) return FALSE;
+        CSantecDriver::ChannelRouteMode mode =
+            (routeMode == 1) ? CSantecDriver::ROUTE_EXTERNAL_SW
+                             : CSantecDriver::ROUTE_INTERNAL_OUT;
+        santec->SetChannelRouteMode(mode, externalSwitchNum);
+        return TRUE;
+    }
+    catch (...) { return FALSE; }
+}
+
+DRIVER_C_API BOOL WINAPI DriverTakeReferenceOnRoutes(HANDLE hDriver, BOOL bOverride,
+                                                     double ilValue, double lengthValue)
+{
+    if (!hDriver) return FALSE;
+    try
+    {
+        CSantecDriver* santec = dynamic_cast<CSantecDriver*>(ToDriver(hDriver));
+        if (!santec) return FALSE;
+        ReferenceConfig cfg;
+        cfg.useOverride = (bOverride != FALSE);
+        cfg.ilValue = ilValue;
+        cfg.lengthValue = lengthValue;
+        return santec->TakeReferenceOnRoutes(cfg) ? TRUE : FALSE;
+    }
+    catch (...) { return FALSE; }
+}
+
+DRIVER_C_API int WINAPI DriverGetLastFailedChannel(HANDLE hDriver)
+{
+    if (!hDriver) return 0;
+    try
+    {
+        CSantecDriver* santec = dynamic_cast<CSantecDriver*>(ToDriver(hDriver));
+        if (!santec) return 0;
+        return santec->GetLastFailedChannel();
+    }
+    catch (...) { return 0; }
+}
+
 // ---------------------------------------------------------------------------
 // 外部开关控制导出
 // ---------------------------------------------------------------------------

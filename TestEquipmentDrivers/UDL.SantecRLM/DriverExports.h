@@ -108,6 +108,23 @@ DRIVER_C_API int WINAPI DriverGetDetectorCount(HANDLE hDriver);
 DRIVER_C_API BOOL WINAPI DriverGetDetectorInfo(HANDLE hDriver, int detectorNum,
                                                char* buffer, int bufferSize);
 
+// 自动绑定 Remote Head / RD-SP（POW:NUM? + POW:DET#:INFO?）。
+// preferredSerialUtf8: 可选；NULL/空则按 INFO 中 Remote/RD-SP 启发式，否则选最高 index。
+DRIVER_C_API BOOL WINAPI DriverBindRemoteDetector(HANDLE hDriver,
+                                                  const char* preferredSerialUtf8);
+
+// 通道路由模式：0=内部 OUT:CLOS，1=外部 SWn:CLOS（本工位 OSX 用 1 + switchNum=1）
+DRIVER_C_API BOOL WINAPI DriverSetChannelRouteMode(HANDLE hDriver, int routeMode,
+                                                   int externalSwitchNum);
+
+// 对已 ConfigureChannels × ConfigureWavelengths 逐路由做光学参考（REF:RL + REF:IL:DET#）。
+// 失败时 DriverGetLastFailedChannel 返回失败通道号（供 Host 提示「光纤 Na/b」）。
+DRIVER_C_API BOOL WINAPI DriverTakeReferenceOnRoutes(HANDLE hDriver, BOOL bOverride,
+                                                     double ilValue, double lengthValue);
+
+// 最近一次参考/测量路由失败的通道号；0=无
+DRIVER_C_API int WINAPI DriverGetLastFailedChannel(HANDLE hDriver);
+
 // ---------------------------------------------------------------------------
 // 外部开关控制（集成模式：通过 RLM USB A 端口控制连接的 OSX 光开关）
 // ---------------------------------------------------------------------------

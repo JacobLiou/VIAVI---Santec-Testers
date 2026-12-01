@@ -736,11 +736,48 @@ cleanup:
 
 ---
 
+## RLM-100 + OSX + RD-SP 工位契约（极性交接）
+
+现场默认：**USB**（`CreateDriverEx(..., commType=2)`；`address` 可为 VISA 资源串，空则由适配器枚举）。  
+与 `UDL.SantecPolarity` 共用 `Global\UDL_SANTEC_RLM100_<serial>`：`DriverConnect` 成功占锁，`DriverDisconnect` 释锁；极性 Session 期间勿 Connect。
+
+### 新增导出（MPO / 外部 SW1）
+
+| 函数 | 说明 |
+|---|---|
+| `DriverBindRemoteDetector(h, preferredSerialUtf8)` | `POW:NUM?` + `POW:DET#:INFO?` 绑定 Remote Head；串号可选 |
+| `DriverSetChannelRouteMode(h, routeMode, externalSwitchNum)` | `0`=内部 `OUT:CLOS`；`1`=外部 `SWn:CLOS`（本工位用 `1,1`） |
+| `DriverTakeReferenceOnRoutes(h, override, il, length)` | 对已配置 channels×wavelengths 逐路光学参考；失败见下 |
+| `DriverGetLastFailedChannel(h)` | 最近失败路由通道号；`0`=无 |
+
+`DriverTakeMeasurement` 在 `routeMode=1` 时对每个配置通道调用外部 SW，不再误用内部 OUT 冒充 24 芯。
+
+### 最小 Host 序列（参考 → 测 EndA/B）
+
+```text
+CreateDriverEx("santec", visaOrEmpty, 0, 0, 2)  // COMM_USB
+DriverConnect → DriverInitialize
+DriverBindRemoteDetector(h, NULL)               // 或 RD-SP serial
+DriverSetChannelRouteMode(h, 1, 1)              // SW1
+DriverConfigureWavelengths([1310,1550], 2)
+DriverConfigureChannels([1..N], N)
+DriverTakeReferenceOnRoutes(h, FALSE, 0, 0)     // 失败 → GetLastFailedChannel
+DriverTakeMeasurement / GetResults              // End A
+// 操作员翻面 DUT
+DriverTakeMeasurement / GetResults              // End B
+DriverDisconnect → DestroyDriver
+```
+
+与极性交错：先 `SP_Close`（释锁）再 `DriverConnect`；先 `DriverDisconnect` 再 `SP_Open`。
+
+---
+
 ## 注意事项
 
 1. **函数命名**: 与其他三个驱动不同，SantecRLM 的导出函数名没有统一前缀下划线分隔（如 `CreateDriver` 而非 `RLM_CreateDriver`）。注意 `GetProcAddress` 传入的导出名称。
-2. **阻塞调用**: `DriverTakeReference` 和 `DriverTakeMeasurement` 是阻塞函数。标准灵敏度模式下单波长测量约 5 秒。
+2. **阻塞调用**: `DriverTakeReference`、`DriverTakeReferenceOnRoutes` 和 `DriverTakeMeasurement` 是阻塞函数。标准灵敏度模式下单波长测量约 5 秒。
 3. **灵敏度与速度**: 快速模式（0）约 1.5 秒但 RL 上限 75 dB；标准模式（1）约 5 秒但 RL 上限 85 dB。根据被测器件要求选择。
-4. **外部光开关**: 通过 `DriverSetSwitchChannel` / `DriverGetSwitchChannel` 控制 USB 连接的 Santec OSX 光开关，实现多通道自动化测试。`switchNum=0` 为内部开关，`1`/`2` 为外部 SW1/SW2。
-5. **探测器选择**: 使用前通过 `DriverGetDetectorCount` 确认探测器数量，`DriverSetDetector(1)` 选择前面板内置探测器，`DriverSetDetector(2)` 选择外部遥控探头。
+4. **外部光开关**: 本工位 12/24 芯请用 `DriverSetChannelRouteMode(1,1)` + `ConfigureChannels(1..N)`，由测量/参考 API 内部切 SW1；勿仅依赖内部 `OUT:CLOS`。
+5. **探测器选择**: 工位优先 `DriverBindRemoteDetector`；手工时 `DriverSetDetector(2)` 等。勿默认死绑 DET1 当 Remote Head 存在时。
 6. **RLA/RLB 含义**: RLA 为位置A（近端）连接器的回波损耗，RLB 为位置B（远端）连接器的回波损耗，RLTotal 为整段光纤的总回波损耗。
+7. **光学参考失败**: `DriverTakeReferenceOnRoutes` 失败时用 `DriverGetLastFailedChannel` 取纤芯/通道号（Host 可提示「光缆Reference失败。光纤：Na/b」）。

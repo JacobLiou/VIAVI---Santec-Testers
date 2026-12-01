@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <cmath>
+#include <cctype>
 
 namespace SantecRLM {
 
@@ -268,6 +269,9 @@ CSantecDriver::CSantecDriver(const std::string& ipAddress,
     , m_autoStart(false)
     , m_dutIL(0.0)
     , m_detectorNum(1)
+    , m_channelRouteMode(ROUTE_INTERNAL_OUT)
+    , m_externalSwitchNum(1)
+    , m_lastFailedChannel(0)
     , m_referenced(false)
 {
     m_config.ipAddress = ipAddress;
@@ -871,6 +875,128 @@ void CSantecDriver::SetDetector(int detectorNum)
     m_logger.Info("Active detector set to %d", m_detectorNum);
 }
 
+void CSantecDriver::SetChannelRouteMode(ChannelRouteMode mode, int externalSwitchNum)
+{
+    m_channelRouteMode = mode;
+    if (externalSwitchNum < 1)
+        externalSwitchNum = 1;
+    m_externalSwitchNum = externalSwitchNum;
+    m_logger.Info("Channel route mode=%d externalSW=%d",
+        static_cast<int>(mode), m_externalSwitchNum);
+}
+
+void CSantecDriver::SelectRouteChannel(int channel)
+{
+    if (m_channelRouteMode == ROUTE_EXTERNAL_SW)
+    {
+        SetSwitchChannel(m_externalSwitchNum, channel);
+        Sleep(50);
+    }
+    else
+    {
+        SetOutputChannel(channel);
+        Sleep(50);
+    }
+}
+
+bool CSantecDriver::IsIlReferenceSuspect(double ilRefDb) const
+{
+    // Vendor UI marks ~47 dB as reference failure; also reject NaN/non-finite.
+    if (!(ilRefDb == ilRefDb)) // NaN
+        return true;
+    if (ilRefDb > 40.0 || ilRefDb < -5.0)
+        return true;
+    return false;
+}
+
+bool CSantecDriver::BindRemoteDetector(const char* preferredSerialUtf8)
+{
+    m_boundDetectorSerial.clear();
+    if (!IsConnected())
+    {
+        m_logger.Error("BindRemoteDetector: not connected");
+        return false;
+    }
+
+    int count = 0;
+    try
+    {
+        count = GetDetectorCount();
+    }
+    catch (const std::exception& e)
+    {
+        m_logger.Error("POW:NUM? failed: %s", e.what());
+        return false;
+    }
+
+    if (count < 1)
+    {
+        m_logger.Error("No detectors reported (POW:NUM?=0)");
+        return false;
+    }
+
+    m_logger.Info("Detector count=%d; preferredSerial=%s",
+        count, preferredSerialUtf8 ? preferredSerialUtf8 : "(auto)");
+
+    int chosen = 0;
+    std::string chosenInfo;
+    std::string preferred = preferredSerialUtf8 ? preferredSerialUtf8 : "";
+
+    for (int d = 1; d <= count; ++d)
+    {
+        std::string info;
+        try
+        {
+            info = GetDetectorInfo(d);
+        }
+        catch (...)
+        {
+            info.clear();
+        }
+        m_logger.Info("POW:DET%d:INFO? => %s", d, info.c_str());
+
+        if (!preferred.empty() && info.find(preferred) != std::string::npos)
+        {
+            chosen = d;
+            chosenInfo = info;
+            break;
+        }
+
+        // Prefer Remote / RD-SP style detectors over front-panel DET1 when auto.
+        std::string upper = info;
+        for (size_t i = 0; i < upper.size(); ++i)
+            upper[i] = static_cast<char>(::toupper(static_cast<unsigned char>(upper[i])));
+
+        const bool looksRemote =
+            upper.find("REMOTE") != std::string::npos ||
+            upper.find("RD-SP") != std::string::npos ||
+            upper.find("RDSP") != std::string::npos ||
+            upper.find("RD-P") != std::string::npos;
+
+        if (preferred.empty() && looksRemote)
+        {
+            chosen = d;
+            chosenInfo = info;
+            // keep scanning in case a later detector also matches preferred (none)
+        }
+    }
+
+    if (chosen == 0)
+    {
+        // Auto fallback: if multiple detectors, prefer highest index (often remote head).
+        chosen = (count > 1) ? count : 1;
+        try { chosenInfo = GetDetectorInfo(chosen); }
+        catch (...) { chosenInfo.clear(); }
+        m_logger.Warning("BindRemoteDetector fallback to DET%d (%s)",
+            chosen, chosenInfo.c_str());
+    }
+
+    SetDetector(chosen);
+    m_boundDetectorSerial = chosenInfo;
+    m_logger.Info("Bound detector DET%d info=%s", chosen, chosenInfo.c_str());
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // 功率计 / 探测器信息
 // ---------------------------------------------------------------------------
@@ -1026,37 +1152,170 @@ bool CSantecDriver::TakeReference(const ReferenceConfig& config)
 // 在4km长度档位的标准模式下可能需要最多10秒。
 // ---------------------------------------------------------------------------
 
+bool CSantecDriver::TakeReferenceOnRoutes(const ReferenceConfig& config)
+{
+    m_logger.Info("Taking reference on routes (mode=%d SW=%d channels=%d override=%s det=%d)...",
+        static_cast<int>(m_channelRouteMode), m_externalSwitchNum,
+        static_cast<int>(m_channels.size()),
+        config.useOverride ? "true" : "false", m_detectorNum);
+
+    m_referenced = false;
+    m_lastFailedChannel = 0;
+    m_lastResults.clear();
+
+    if (m_channels.empty())
+    {
+        m_logger.Error("TakeReferenceOnRoutes: no channels configured");
+        return false;
+    }
+    if (m_wavelengths.empty())
+    {
+        m_logger.Error("TakeReferenceOnRoutes: no wavelengths configured");
+        return false;
+    }
+
+    try
+    {
+        double rlRefLength = 0.0;
+        if (config.useOverride)
+        {
+            std::ostringstream cmd;
+            cmd << SCPI::REF_RL << " " << config.lengthValue;
+            WriteAndSync(cmd.str());
+            rlRefLength = config.lengthValue;
+            m_logger.Info("RL reference set manually: MTJ1 = %.2f m", config.lengthValue);
+        }
+        else
+        {
+            // One RL length reference for the station (test jumper), then per-route IL zeros.
+            WriteAndSync(SCPI::REF_RL);
+            std::string refLen = Query(SCPI::REF_RL_Q);
+            rlRefLength = atof(refLen.c_str());
+            m_logger.Info("RL reference auto-measured length=%s", refLen.c_str());
+        }
+
+        for (size_t ci = 0; ci < m_channels.size(); ++ci)
+        {
+            const int channel = m_channels[ci];
+            try
+            {
+                SelectRouteChannel(channel);
+            }
+            catch (const std::exception& e)
+            {
+                m_logger.Error("Route select failed on CH%d: %s", channel, e.what());
+                m_lastFailedChannel = channel;
+                return false;
+            }
+
+            for (size_t wi = 0; wi < m_wavelengths.size(); ++wi)
+            {
+                const int wavNm = static_cast<int>(m_wavelengths[wi]);
+                try
+                {
+                    if (config.useOverride)
+                    {
+                        std::ostringstream ilCmd;
+                        ilCmd << "REF:IL:DET" << m_detectorNum << " "
+                              << wavNm << "," << config.ilValue;
+                        WriteAndSync(ilCmd.str());
+                    }
+                    else
+                    {
+                        std::ostringstream ilCmd;
+                        ilCmd << "REF:IL:DET" << m_detectorNum << " " << wavNm;
+                        WriteAndSync(ilCmd.str());
+                    }
+
+                    std::ostringstream ilQuery;
+                    ilQuery << "REF:IL:DET" << m_detectorNum << "? " << wavNm;
+                    std::string ilRefResp = Query(ilQuery.str());
+                    double ilRefValue = atof(ilRefResp.c_str());
+
+                    m_logger.Info("CH%d DET%d @%d nm IL ref=%.4f dB (raw=%s)",
+                        channel, m_detectorNum, wavNm, ilRefValue, ilRefResp.c_str());
+
+                    if (!config.useOverride && IsIlReferenceSuspect(ilRefValue))
+                    {
+                        m_logger.Error("Optical reference failed on fiber/channel %d @%d nm (IL ref=%.4f)",
+                            channel, wavNm, ilRefValue);
+                        m_lastFailedChannel = channel;
+                        return false;
+                    }
+
+                    MeasurementResult refResult;
+                    refResult.channel = channel;
+                    refResult.wavelength = m_wavelengths[wi];
+                    refResult.insertionLoss = config.useOverride ? config.ilValue : ilRefValue;
+                    refResult.dutLength = rlRefLength;
+                    m_lastResults.push_back(refResult);
+                }
+                catch (const std::exception& e)
+                {
+                    m_logger.Error("Reference failed on CH%d @%d nm: %s",
+                        channel, wavNm, e.what());
+                    m_lastFailedChannel = channel;
+                    return false;
+                }
+            }
+        }
+
+        m_referenced = true;
+        m_logger.Info("TakeReferenceOnRoutes OK: %d result rows, failedChannel=0",
+            static_cast<int>(m_lastResults.size()));
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        m_logger.Error("TakeReferenceOnRoutes exception: %s", e.what());
+        if (m_lastFailedChannel == 0 && !m_channels.empty())
+            m_lastFailedChannel = m_channels[0];
+        return false;
+    }
+}
+
 bool CSantecDriver::TakeMeasurement()
 {
-    m_logger.Info("Starting measurement...");
+    m_logger.Info("Starting measurement (routeMode=%d SW=%d)...",
+        static_cast<int>(m_channelRouteMode), m_externalSwitchNum);
 
     if (!m_referenced)
         m_logger.Warning("No reference taken - measurement results may be inaccurate.");
 
     m_lastResults.clear();
+    m_lastFailedChannel = 0;
 
     try
     {
         for (size_t ci = 0; ci < m_channels.size(); ++ci)
         {
-            // 通过内部开关选择通道
-            if (m_channels.size() > 1 || m_channels[0] != 1)
+            const int channel = m_channels[ci];
+            // Always select route when external SW mode; internal OUT only when multi-channel
+            // or non-default channel.
+            if (m_channelRouteMode == ROUTE_EXTERNAL_SW ||
+                m_channels.size() > 1 || channel != 1)
             {
-                SetOutputChannel(m_channels[ci]);
-                Sleep(50);
+                try
+                {
+                    SelectRouteChannel(channel);
+                }
+                catch (const std::exception& e)
+                {
+                    m_logger.Error("Route select failed on CH%d: %s", channel, e.what());
+                    m_lastFailedChannel = channel;
+                    return false;
+                }
             }
 
             for (size_t wi = 0; wi < m_wavelengths.size(); ++wi)
             {
                 int wavNm = static_cast<int>(m_wavelengths[wi]);
                 MeasurementResult result;
-                result.channel = m_channels[ci];
+                result.channel = channel;
                 result.wavelength = m_wavelengths[wi];
 
-                // 在此波长启用激光
                 EnableLaser(wavNm);
 
-                // READ:IL:DET#? <nm> - 同步插入损耗读取
                 try
                 {
                     result.insertionLoss = ReadIL(m_detectorNum, wavNm);
@@ -1066,7 +1325,6 @@ bool CSantecDriver::TakeMeasurement()
                     m_logger.Warning("IL read failed: %s", e.what());
                 }
 
-                // READ:RL? <nm> - 同步回波损耗读取（返回 RLA,RLB,RLTOTAL,长度）
                 if (m_model == MODEL_RL1 || m_model == MODEL_RLM_100 ||
                     m_model == MODEL_BRM_100 || m_model == MODEL_UNKNOWN)
                 {

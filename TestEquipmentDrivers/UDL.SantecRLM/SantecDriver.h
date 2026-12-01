@@ -170,6 +170,24 @@ public:
     int  GetDetectorCount();
     std::string GetDetectorInfo(int detectorNum);
 
+    // Channel routing: 0 = internal OUT:CLOS, 1 = external SWn:CLOS (OSX on RLM USB-A)
+    enum ChannelRouteMode
+    {
+        ROUTE_INTERNAL_OUT = 0,
+        ROUTE_EXTERNAL_SW  = 1
+    };
+    void SetChannelRouteMode(ChannelRouteMode mode, int externalSwitchNum = 1);
+    ChannelRouteMode GetChannelRouteMode() const { return m_channelRouteMode; }
+    int GetExternalSwitchNum() const { return m_externalSwitchNum; }
+
+    // Bind RD-SP / Remote Head by preferred serial (NULL = auto: prefer non-1 / Remote-like INFO)
+    bool BindRemoteDetector(const char* preferredSerialUtf8);
+    std::string GetBoundDetectorSerial() const { return m_boundDetectorSerial; }
+
+    // Optical reference across configured channels (uses route mode). On failure sets lastFailedChannel.
+    bool TakeReferenceOnRoutes(const ReferenceConfig& config);
+    int  GetLastFailedChannel() const { return m_lastFailedChannel; }
+
     // 直接同步测量读取（按照官方协议同步执行）
     MeasurementResult ReadRL(int wavelengthNm);
     MeasurementResult ReadRL(int wavelengthNm, double refLenA, double refLenB);
@@ -181,6 +199,8 @@ protected:
     virtual bool ValidateConnection() override;
 
 private:
+    void SelectRouteChannel(int channel);
+    bool IsIlReferenceSuspect(double ilRefDb) const;
     // 统一命令接口：路由到适配器或基类套接字
     std::string Query(const std::string& command);
     std::string QueryLong(const std::string& command);  // READ:RL? 的延长超时
@@ -214,6 +234,10 @@ private:
     double                  m_dutIL;
 
     int                     m_detectorNum;      // 当前活动探测器编号（1 或 2）
+    std::string             m_boundDetectorSerial;
+    ChannelRouteMode        m_channelRouteMode;
+    int                     m_externalSwitchNum; // SW1 default for OSX
+    int                     m_lastFailedChannel; // 0 = none
 
     std::vector<double>     m_wavelengths;
     std::vector<int>        m_channels;
