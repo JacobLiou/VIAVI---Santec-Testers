@@ -1,6 +1,7 @@
 # 极性 + IL/RL 驱动编排说明（Host 可抄）
 
 > TestApp 只是验证工具。业务上层应直接按本契约调用两个 DLL。
+> TestApp「极性→End A」= Host 串行示范（`SP_RunMapping` → `SP_Close` → `TakeMeasurement`），非驱动胖 API。
 
 ## 角色
 

@@ -58,3 +58,4 @@
 #define IDC_BTN_REFERENCE               1067
 #define IDC_BTN_END_A                   1068
 #define IDC_BTN_END_B                   1069
+#define IDC_BTN_POL_THEN_ENDA           1070

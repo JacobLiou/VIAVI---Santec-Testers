@@ -19,6 +19,10 @@ CPolarityTestAppDlg::CPolarityTestAppDlg(CWnd* pParent)
     , m_rlmJobFailedChannel(0)
     , m_workerThread(NULL)
     , m_currentTab(0)
+    , m_comboPolarityStatus(SP_OK)
+    , m_comboEndARan(false)
+    , m_comboEndAOk(false)
+    , m_comboEndAFailedChannel(0)
 {
 }
 
@@ -111,6 +115,7 @@ BEGIN_MESSAGE_MAP(CPolarityTestAppDlg, CDialogEx)
     ON_BN_CLICKED(IDC_BTN_SNAPSHOT, &CPolarityTestAppDlg::OnBnClickedSnapshot)
     ON_BN_CLICKED(IDC_BTN_REFERENCE, &CPolarityTestAppDlg::OnBnClickedReference)
     ON_BN_CLICKED(IDC_BTN_RUN_MAPPING, &CPolarityTestAppDlg::OnBnClickedRunMapping)
+    ON_BN_CLICKED(IDC_BTN_POL_THEN_ENDA, &CPolarityTestAppDlg::OnBnClickedPolThenEndA)
     ON_BN_CLICKED(IDC_BTN_END_A, &CPolarityTestAppDlg::OnBnClickedEndA)
     ON_BN_CLICKED(IDC_BTN_END_B, &CPolarityTestAppDlg::OnBnClickedEndB)
     ON_BN_CLICKED(IDC_BTN_CANCEL, &CPolarityTestAppDlg::OnBnClickedCancel)
@@ -121,6 +126,7 @@ BEGIN_MESSAGE_MAP(CPolarityTestAppDlg, CDialogEx)
     ON_BN_CLICKED(IDC_BTN_OPEN_LOG_DIR, &CPolarityTestAppDlg::OnBnClickedOpenLogDir)
     ON_MESSAGE(WM_MAPPING_DONE, &CPolarityTestAppDlg::OnMappingDone)
     ON_MESSAGE(WM_RLM_DONE, &CPolarityTestAppDlg::OnRlmDone)
+    ON_MESSAGE(WM_POL_THEN_ENDA_DONE, &CPolarityTestAppDlg::OnPolThenEndADone)
     ON_MESSAGE(WM_LOG_MESSAGE, &CPolarityTestAppDlg::OnLogMessage)
 END_MESSAGE_MAP()
 
@@ -156,6 +162,7 @@ BOOL CPolarityTestAppDlg::OnInitDialog()
     SetDlgItemText(IDC_BTN_SNAPSHOT, _T("设备信息"));
     SetDlgItemText(IDC_BTN_REFERENCE, _T("参考"));
     SetDlgItemText(IDC_BTN_RUN_MAPPING, _T("极性测试"));
+    SetDlgItemText(IDC_BTN_POL_THEN_ENDA, _T("极性→End A"));
     SetDlgItemText(IDC_BTN_END_A, _T("End A 测量"));
     SetDlgItemText(IDC_BTN_END_B, _T("End B 测量"));
     SetDlgItemText(IDC_BTN_CANCEL, _T("取消"));
@@ -209,7 +216,7 @@ BOOL CPolarityTestAppDlg::OnInitDialog()
     // Default EM_LIMITTEXT (~30K) truncates SetWindowText; Save Log then sees empty/partial text.
     m_editLog.SetLimitText(0);
     AppendLog(_T("就绪：本壳为驱动测试工具（非产线 Host）。"));
-    AppendLog(_T("主按钮：参考=光学归零；极性测试=SP_RunMapping；End A/B=RLM 测量。"));
+    AppendLog(_T("主按钮：参考=光学归零；极性测试=SP_RunMapping；极性→End A=Host 串行示范；End A/B=RLM 测量。"));
     AppendLog(_T("请先关闭厂商上位机，释放相机后再测。"));
     return TRUE;
 }
@@ -336,6 +343,7 @@ void CPolarityTestAppDlg::UpdateActionEnables()
     const bool canPol = m_loader.IsLoaded() && !m_busy;
     GetDlgItem(IDC_BTN_REFERENCE)->EnableWindow(canRlm);
     GetDlgItem(IDC_BTN_RUN_MAPPING)->EnableWindow(canPol);
+    GetDlgItem(IDC_BTN_POL_THEN_ENDA)->EnableWindow(canPol && canRlm && m_referenced);
     GetDlgItem(IDC_BTN_END_A)->EnableWindow(canRlm && m_referenced);
     GetDlgItem(IDC_BTN_END_B)->EnableWindow(canRlm && m_referenced);
 }
@@ -796,6 +804,166 @@ void CPolarityTestAppDlg::StartRlmJob(RlmJobKind job)
 void CPolarityTestAppDlg::OnBnClickedReference()
 {
     StartRlmJob(RlmJob_Reference);
+}
+
+void CPolarityTestAppDlg::OnBnClickedPolThenEndA()
+{
+    if (m_busy) return;
+    if (!m_referenced)
+    {
+        AppendLog(_T("请先完成光学参考。"));
+        return;
+    }
+    if (!EnsureRlmLoaded()) return;
+
+    m_rlmLoader.DisconnectAndDestroy();
+
+    if (!m_opened)
+    {
+        OnBnClickedOpen();
+        if (!m_opened) return;
+    }
+
+    m_comboPolarityStatus = SP_OK;
+    m_comboEndARan = false;
+    m_comboEndAOk = false;
+    m_comboEndAFailedChannel = 0;
+
+    AppendLog(_T("一键：极性 Mapping → SP_Close → End A TakeMeasurement（Host 编排，非胖 API）…"));
+    UpdateStatus(_T("极性→End A 进行中…"));
+    m_tabMain.SetCurSel(1);
+    ShowTabPage(1);
+    SetBusy(true);
+    m_workerThread = AfxBeginThread(PolarityThenEndAThreadProc, this, THREAD_PRIORITY_NORMAL, 0, 0, NULL);
+    if (!m_workerThread)
+    {
+        SetBusy(false);
+        AppendLog(_T("启动一键线程失败"));
+        UpdateStatus(_T("极性→End A 失败"));
+    }
+}
+
+UINT __cdecl CPolarityTestAppDlg::PolarityThenEndAThreadProc(LPVOID param)
+{
+    CPolarityTestAppDlg* self = reinterpret_cast<CPolarityTestAppDlg*>(param);
+
+    const SP_STATUS st = self->m_loader.RunMapping();
+    self->m_comboPolarityStatus = st;
+
+    self->m_lastPolarityFibers.clear();
+    std::memset(&self->m_lastPolaritySummary, 0, sizeof(self->m_lastPolaritySummary));
+    self->m_lastPolaritySummary.structSize = sizeof(self->m_lastPolaritySummary);
+    self->m_lastPolaritySummary.version = 1;
+    self->m_lastPolarityError = CString(self->m_loader.GetLastErrorUtf8().c_str());
+
+    self->m_loader.GetSummary(&self->m_lastPolaritySummary);
+    uint32_t count = 0;
+    if (self->m_loader.GetFiberResultCount(&count) == SP_OK && count > 0)
+    {
+        self->m_lastPolarityFibers.resize(count);
+        uint32_t written = 0;
+        if (self->m_loader.GetFiberResults(
+                self->m_lastPolarityFibers.data(), count, &written) == SP_OK)
+            self->m_lastPolarityFibers.resize(written);
+        else
+            self->m_lastPolarityFibers.clear();
+    }
+
+    self->m_loader.Close();
+
+    self->m_comboEndARan = false;
+    self->m_comboEndAOk = false;
+    self->m_comboEndAFailedChannel = 0;
+
+    if (st == SP_OK)
+    {
+        const int fibers = static_cast<int>(self->SelectedFiberCount());
+        self->m_rlmLoader.DisconnectAndDestroy();
+        if (self->m_rlmLoader.ConnectUsb("") &&
+            self->m_rlmLoader.PrepareStationRoutes(fibers, NULL))
+        {
+            self->m_comboEndARan = true;
+            self->m_comboEndAOk = self->m_rlmLoader.TakeMeasurement();
+            if (!self->m_comboEndAOk)
+                self->m_comboEndAFailedChannel = self->m_rlmLoader.GetLastFailedChannel();
+        }
+        else
+        {
+            self->m_comboEndARan = true;
+            self->m_comboEndAOk = false;
+            self->m_rlmLoader.DisconnectAndDestroy();
+        }
+    }
+
+    self->PostMessage(WM_POL_THEN_ENDA_DONE, 0, 0);
+    return 0;
+}
+
+LRESULT CPolarityTestAppDlg::OnPolThenEndADone(WPARAM, LPARAM)
+{
+    m_workerThread = NULL;
+    m_opened = false;
+    EnableAfterOpen(false);
+    SetBusy(false);
+
+    const SP_STATUS st = m_comboPolarityStatus;
+    CString polMsg;
+    polMsg.Format(_T("一键/极性结束 -> %d  %s（已 Close 释锁）"),
+        (int)st, m_lastPolarityError);
+    AppendLog(polMsg);
+
+    PopulateResults(
+        m_lastPolarityFibers.empty() ? NULL : m_lastPolarityFibers.data(),
+        static_cast<uint32_t>(m_lastPolarityFibers.size()));
+
+    CString raw;
+    raw.Format(
+        _T("总判：%s\r\n芯数：%u\r\n通过：%u\r\n失败：%u\r\n诊断图：%u\r\n耗时：%llu ms\r\n"),
+        m_lastPolaritySummary.overallPass ? _T("通过") : _T("失败"),
+        m_lastPolaritySummary.fiberCount, m_lastPolaritySummary.passCount,
+        m_lastPolaritySummary.failCount, m_lastPolaritySummary.diagnosticImageCount,
+        (unsigned long long)m_lastPolaritySummary.elapsedMs);
+    m_editSummary.SetWindowText(raw);
+
+    if (st != SP_OK)
+    {
+        UpdateStatus(_T("极性→End A：极性失败"));
+        m_tabMain.SetCurSel(1);
+        ShowTabPage(1);
+        UpdateActionEnables();
+        return 0;
+    }
+
+    if (m_comboEndARan)
+    {
+        SantecRLM::CMeasurementResult buf[128];
+        const int n = m_rlmLoader.GetResults(buf, 128);
+        PopulateIlrlResults(buf, n);
+
+        if (m_comboEndAOk)
+        {
+            CString msg;
+            msg.Format(_T("一键/End A 成功，结果行数=%d"), n);
+            AppendLog(msg);
+            UpdateStatus(_T("极性→End A 完成"));
+            m_tabMain.SetCurSel(2);
+            ShowTabPage(2);
+        }
+        else
+        {
+            CString err;
+            err.Format(_T("一键/End A 失败。失败通道=%d  err=%hs"),
+                m_comboEndAFailedChannel, m_rlmLoader.GetLastErrorMessage().c_str());
+            AppendLog(err);
+            UpdateStatus(_T("极性→End A：End A 失败"));
+            m_rlmLoader.DisconnectAndDestroy();
+            m_tabMain.SetCurSel(2);
+            ShowTabPage(2);
+        }
+    }
+
+    UpdateActionEnables();
+    return 0;
 }
 
 void CPolarityTestAppDlg::OnBnClickedEndA()

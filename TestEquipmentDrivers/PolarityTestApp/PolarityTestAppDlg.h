@@ -5,9 +5,10 @@
 #include "SantecRlmDllLoader.h"
 #include <vector>
 
-#define WM_LOG_MESSAGE   (WM_USER + 100)
-#define WM_MAPPING_DONE  (WM_USER + 101)
-#define WM_RLM_DONE      (WM_USER + 102)
+#define WM_LOG_MESSAGE         (WM_USER + 100)
+#define WM_MAPPING_DONE        (WM_USER + 101)
+#define WM_RLM_DONE            (WM_USER + 102)
+#define WM_POL_THEN_ENDA_DONE  (WM_USER + 103)
 
 enum RlmJobKind
 {
@@ -44,6 +45,7 @@ protected:
     afx_msg void OnBnClickedSnapshot();
     afx_msg void OnBnClickedReference();
     afx_msg void OnBnClickedRunMapping();
+    afx_msg void OnBnClickedPolThenEndA();
     afx_msg void OnBnClickedEndA();
     afx_msg void OnBnClickedEndB();
     afx_msg void OnBnClickedCancel();
@@ -54,6 +56,7 @@ protected:
     afx_msg void OnBnClickedOpenLogDir();
     afx_msg LRESULT OnMappingDone(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnRlmDone(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnPolThenEndADone(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnLogMessage(WPARAM wParam, LPARAM lParam);
 
 private:
@@ -83,6 +86,7 @@ private:
 
     static UINT __cdecl MappingThreadProc(LPVOID param);
     static UINT __cdecl RlmThreadProc(LPVOID param);
+    static UINT __cdecl PolarityThenEndAThreadProc(LPVOID param);
 
     CTabCtrl m_tabMain;
     CEdit m_editDllPath;
@@ -114,4 +118,10 @@ private:
     SP_RESULT_SUMMARY m_lastPolaritySummary;
     std::vector<SP_FIBER_RESULT> m_lastPolarityFibers;
     CString m_lastPolarityError;
+
+    // One-click Polarity -> End A job outcome (filled by worker before PostMessage).
+    SP_STATUS m_comboPolarityStatus;
+    bool m_comboEndARan;
+    bool m_comboEndAOk;
+    int m_comboEndAFailedChannel;
 };
