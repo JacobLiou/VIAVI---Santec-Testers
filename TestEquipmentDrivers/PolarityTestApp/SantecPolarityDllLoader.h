@@ -19,6 +19,9 @@ typedef SP_STATUS (__stdcall *PFN_SP_GetFiberResultCount)(SP_HANDLE, uint32_t*);
 typedef SP_STATUS (__stdcall *PFN_SP_GetFiberResults)(SP_HANDLE, SP_FIBER_RESULT*, uint32_t, uint32_t*);
 typedef SP_STATUS (__stdcall *PFN_SP_GetDiagnosticPathUtf8)(SP_HANDLE, uint32_t, char*, uint32_t, uint32_t*);
 typedef SP_STATUS (__stdcall *PFN_SP_GetLastErrorUtf8)(SP_HANDLE, char*, uint32_t, uint32_t*);
+typedef void (__stdcall *PFN_SP_LogCallback)(int, const char*, const char*);
+typedef void (__stdcall *PFN_SP_SetLogCallback)(PFN_SP_LogCallback);
+typedef SP_STATUS (__stdcall *PFN_SP_GetSessionLogPathUtf8)(char*, uint32_t, uint32_t*);
 
 class CSantecPolarityDllLoader
 {
@@ -29,6 +32,7 @@ public:
         , pfnGetHardwareSnapshot(NULL), pfnRunMapping(NULL), pfnCancel(NULL)
         , pfnGetSummary(NULL), pfnGetFiberResultCount(NULL), pfnGetFiberResults(NULL)
         , pfnGetDiagnosticPathUtf8(NULL), pfnGetLastErrorUtf8(NULL)
+        , pfnSetLogCallback(NULL), pfnGetSessionLogPathUtf8(NULL)
     {}
 
     ~CSantecPolarityDllLoader()
@@ -56,12 +60,14 @@ public:
         LOAD(GetFiberResults);
         LOAD(GetDiagnosticPathUtf8);
         LOAD(GetLastErrorUtf8);
+        LOAD(SetLogCallback);
+        LOAD(GetSessionLogPathUtf8);
 #undef LOAD
 
         if (!pfnCreate || !pfnDestroy || !pfnOpen || !pfnClose ||
             !pfnGetHardwareSnapshot || !pfnRunMapping || !pfnCancel ||
             !pfnGetSummary || !pfnGetFiberResultCount || !pfnGetFiberResults ||
-            !pfnGetLastErrorUtf8)
+            !pfnGetLastErrorUtf8 || !pfnSetLogCallback)
         {
             UnloadDll();
             return false;
@@ -81,6 +87,28 @@ public:
         pfnGetHardwareSnapshot = NULL; pfnRunMapping = NULL; pfnCancel = NULL;
         pfnGetSummary = NULL; pfnGetFiberResultCount = NULL; pfnGetFiberResults = NULL;
         pfnGetDiagnosticPathUtf8 = NULL; pfnGetLastErrorUtf8 = NULL;
+        pfnSetLogCallback = NULL; pfnGetSessionLogPathUtf8 = NULL;
+    }
+
+    void SetLogCallback(PFN_SP_LogCallback cb)
+    {
+        if (pfnSetLogCallback)
+            pfnSetLogCallback(cb);
+    }
+
+    std::string GetSessionLogPathUtf8()
+    {
+        if (!pfnGetSessionLogPathUtf8)
+            return std::string();
+        uint32_t required = 0;
+        pfnGetSessionLogPathUtf8(NULL, 0, &required);
+        if (required == 0)
+            return std::string();
+        std::vector<char> buf(required + 1, 0);
+        uint32_t unused = 0;
+        if (pfnGetSessionLogPathUtf8(buf.data(), required, &unused) != SP_OK)
+            return std::string();
+        return std::string(buf.data());
     }
 
     bool IsLoaded() const { return m_hDll != NULL; }
@@ -151,6 +179,12 @@ public:
         return pfnGetFiberResults(m_hDriver, buffer, capacity, written);
     }
 
+    SP_STATUS GetDiagnosticPathUtf8(uint32_t index, char* buffer, uint32_t capacity, uint32_t* required)
+    {
+        if (!pfnGetDiagnosticPathUtf8 || !m_hDriver) return SP_E_INVALID_STATE;
+        return pfnGetDiagnosticPathUtf8(m_hDriver, index, buffer, capacity, required);
+    }
+
     std::string GetLastErrorUtf8()
     {
         if (!pfnGetLastErrorUtf8 || !m_hDriver) return std::string();
@@ -178,4 +212,6 @@ private:
     PFN_SP_GetFiberResults pfnGetFiberResults;
     PFN_SP_GetDiagnosticPathUtf8 pfnGetDiagnosticPathUtf8;
     PFN_SP_GetLastErrorUtf8 pfnGetLastErrorUtf8;
+    PFN_SP_SetLogCallback pfnSetLogCallback;
+    PFN_SP_GetSessionLogPathUtf8 pfnGetSessionLogPathUtf8;
 };

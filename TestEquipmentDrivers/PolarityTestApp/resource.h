@@ -48,3 +48,13 @@
 #define IDC_STATIC_LBL_PROFILE          1058
 #define IDC_STATIC_LBL_STATUS           1059
 #define IDC_STATIC_LBL_SNAPSHOT         1060
+
+#define IDC_EDIT_RLM_DLL_PATH           1061
+#define IDC_BTN_LOAD_RLM                1062
+#define IDC_BTN_UNLOAD_RLM              1063
+#define IDC_STATIC_LBL_RLM_DLL          1064
+#define IDC_STATIC_ILRL_GROUP           1065
+#define IDC_LIST_ILRL                   1066
+#define IDC_BTN_REFERENCE               1067
+#define IDC_BTN_END_A                   1068
+#define IDC_BTN_END_B                   1069
