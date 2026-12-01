@@ -98,6 +98,7 @@ private:
     CEdit m_editSnapshot;
     CEdit m_editSummary;
     CEdit m_editLog;
+    CString m_logText; // authoritative log buffer (CEdit GetWindowText can truncate / miss)
 
     CSantecPolarityDllLoader m_loader;
     CSantecRlmDllLoader m_rlmLoader;

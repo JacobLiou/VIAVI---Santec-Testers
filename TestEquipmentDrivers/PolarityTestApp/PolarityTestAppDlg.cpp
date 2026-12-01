@@ -206,6 +206,8 @@ BOOL CPolarityTestAppDlg::OnInitDialog()
     ShowTabPage(0);
     EnableAfterLoad(false);
     UpdateActionEnables();
+    // Default EM_LIMITTEXT (~30K) truncates SetWindowText; Save Log then sees empty/partial text.
+    m_editLog.SetLimitText(0);
     AppendLog(_T("就绪：本壳为驱动测试工具（非产线 Host）。"));
     AppendLog(_T("主按钮：参考=光学归零；极性测试=SP_RunMapping；End A/B=RLM 测量。"));
     AppendLog(_T("请先关闭厂商上位机，释放相机后再测。"));
@@ -273,11 +275,10 @@ void CPolarityTestAppDlg::OnClose()
 
 void CPolarityTestAppDlg::AppendLog(const CString& text)
 {
-    CString existing;
-    m_editLog.GetWindowText(existing);
-    if (!existing.IsEmpty()) existing += _T("\r\n");
-    existing += text;
-    m_editLog.SetWindowText(existing);
+    if (!m_logText.IsEmpty())
+        m_logText += _T("\r\n");
+    m_logText += text;
+    m_editLog.SetWindowText(m_logText);
     m_editLog.LineScroll(m_editLog.GetLineCount());
 }
 
@@ -951,6 +952,7 @@ void CPolarityTestAppDlg::OnBnClickedNextDut()
 
 void CPolarityTestAppDlg::OnBnClickedClearLog()
 {
+    m_logText.Empty();
     m_editLog.SetWindowText(_T(""));
 }
 
@@ -972,17 +974,34 @@ void CPolarityTestAppDlg::OnBnClickedSaveLog()
         _T("文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*||"), this);
     if (dlg.DoModal() != IDOK)
         return;
-    CString text;
-    m_editLog.GetWindowText(text);
-    CStdioFile file;
-    if (!file.Open(dlg.GetPathName(), CFile::modeCreate | CFile::modeWrite | CFile::typeText))
+
+    // Prefer in-memory buffer; fall back to control text if somehow empty.
+    CString text = m_logText;
+    if (text.IsEmpty())
+        m_editLog.GetWindowText(text);
+
+    CFile file;
+    if (!file.Open(dlg.GetPathName(),
+        CFile::modeCreate | CFile::modeWrite | CFile::typeBinary | CFile::shareDenyWrite))
     {
-        AppendLog(_T("保存日志失败"));
+        AppendLog(_T("保存日志失败（无法创建文件）"));
         return;
     }
-    file.WriteString(text);
+
+    // UTF-16 LE + BOM so Notepad on Chinese Windows opens correctly.
+    static const BYTE bom[] = { 0xFF, 0xFE };
+    file.Write(bom, sizeof(bom));
+    if (!text.IsEmpty())
+    {
+        file.Write(static_cast<LPCWSTR>(text),
+            static_cast<UINT>(text.GetLength() * sizeof(WCHAR)));
+    }
     file.Close();
-    AppendLog(_T("日志已保存到 ") + dlg.GetPathName());
+
+    CString msg;
+    msg.Format(_T("日志已保存到 %s（%d 字符）"),
+        dlg.GetPathName().GetString(), text.GetLength());
+    AppendLog(msg);
 }
 
 void CPolarityTestAppDlg::OnBnClickedOpenLogDir()
