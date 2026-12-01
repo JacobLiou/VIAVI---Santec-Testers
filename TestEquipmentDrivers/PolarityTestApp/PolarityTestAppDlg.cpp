@@ -492,7 +492,7 @@ void CPolarityTestAppDlg::PopulateIlrlResults(const SantecRLM::CMeasurementResul
         m_listIlrl.SetItemText(row, 3, t);
         t.Format(_T("%.2f"), results[i].returnLossB);
         m_listIlrl.SetItemText(row, 4, t);
-        t.Format(_T("%.2f"), results[i].dutLength);
+        t.Format(_T("%.3f"), results[i].dutLength);
         m_listIlrl.SetItemText(row, 5, t);
     }
 }

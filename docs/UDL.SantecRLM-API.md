@@ -748,7 +748,7 @@ cleanup:
 |---|---|
 | `DriverBindRemoteDetector(h, preferredSerialUtf8)` | 绑定 Remote Head；串号空=启发式；非空必须 INFO 命中否则 FALSE |
 | `DriverSetChannelRouteMode(h, routeMode, externalSwitchNum)` | `0`=内部 `OUT:CLOS`；`1`=外部 `SWn:CLOS`（本工位用 `1,1`） |
-| `DriverTakeReferenceOnRoutes(h, override, il, length)` | 对已配置 channels×wavelengths 逐路光学参考；失败见下 |
+| `DriverTakeReferenceOnRoutes(h, override, il, length)` | 逐纤：切 SW 后 `REF:RL`/`REF:RL?`（长度可略有偏差）再 `REF:IL`；失败见下 |
 | `DriverGetLastFailedChannel(h)` | 最近失败路由通道号；`0`=无 |
 
 `DriverTakeMeasurement` 在 `routeMode=1` 时对每个配置通道调用外部 SW，不再误用内部 OUT 冒充 24 芯。
@@ -776,7 +776,7 @@ DriverDisconnect → DestroyDriver
 ## 注意事项
 
 1. **函数命名**: 与其他三个驱动不同，SantecRLM 的导出函数名没有统一前缀下划线分隔（如 `CreateDriver` 而非 `RLM_CreateDriver`）。注意 `GetProcAddress` 传入的导出名称。
-2. **阻塞调用**: `DriverTakeReference`、`DriverTakeReferenceOnRoutes` 和 `DriverTakeMeasurement` 是阻塞函数。标准灵敏度模式下单波长测量约 5 秒。
+2. **阻塞调用**: `DriverTakeReference`、`DriverTakeReferenceOnRoutes` 和 `DriverTakeMeasurement` 是阻塞函数。标准灵敏度模式下单波长测量约 5 秒。`TakeReferenceOnRoutes` 对每纤各做一次 `REF:RL`，24 纤会明显慢于“整站只测一次长度”。
 3. **灵敏度与速度**: 快速模式（0）约 1.5 秒但 RL 上限 75 dB；标准模式（1）约 5 秒但 RL 上限 85 dB。根据被测器件要求选择。
 4. **外部光开关**: 本工位 12/24 芯请用 `DriverSetChannelRouteMode(1,1)` + `ConfigureChannels(1..N)`，由测量/参考 API 内部切 SW1；勿仅依赖内部 `OUT:CLOS`。
 5. **探测器选择**: 工位优先 `DriverBindRemoteDetector`；传错 serial 会失败（不再静默绑最高 index）。手工可用 `DriverSetDetector(2)`。

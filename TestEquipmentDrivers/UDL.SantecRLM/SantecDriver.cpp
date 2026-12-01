@@ -1182,22 +1182,14 @@ bool CSantecDriver::TakeReferenceOnRoutes(const ReferenceConfig& config)
 
     try
     {
-        double rlRefLength = 0.0;
+        // Manual length is applied once to the instrument; auto mode re-measures REF:RL
+        // after each SelectRouteChannel so length can vary slightly per fiber (vendor UI).
         if (config.useOverride)
         {
             std::ostringstream cmd;
             cmd << SCPI::REF_RL << " " << config.lengthValue;
             WriteAndSync(cmd.str());
-            rlRefLength = config.lengthValue;
             m_logger.Info("RL reference set manually: MTJ1 = %.2f m", config.lengthValue);
-        }
-        else
-        {
-            // One RL length reference for the station (test jumper), then per-route IL zeros.
-            WriteAndSync(SCPI::REF_RL);
-            std::string refLen = Query(SCPI::REF_RL_Q);
-            rlRefLength = atof(refLen.c_str());
-            m_logger.Info("RL reference auto-measured length=%s", refLen.c_str());
         }
 
         for (size_t ci = 0; ci < m_channels.size(); ++ci)
@@ -1212,6 +1204,25 @@ bool CSantecDriver::TakeReferenceOnRoutes(const ReferenceConfig& config)
                 m_logger.Error("Route select failed on CH%d: %s", channel, e.what());
                 m_lastFailedChannel = channel;
                 return false;
+            }
+
+            double rlRefLength = config.useOverride ? config.lengthValue : 0.0;
+            if (!config.useOverride)
+            {
+                try
+                {
+                    WriteAndSync(SCPI::REF_RL);
+                    std::string refLen = Query(SCPI::REF_RL_Q);
+                    rlRefLength = atof(refLen.c_str());
+                    m_logger.Info("CH%d RL reference length=%s (%.3f m)",
+                        channel, refLen.c_str(), rlRefLength);
+                }
+                catch (const std::exception& e)
+                {
+                    m_logger.Error("REF:RL failed on CH%d: %s", channel, e.what());
+                    m_lastFailedChannel = channel;
+                    return false;
+                }
             }
 
             for (size_t wi = 0; wi < m_wavelengths.size(); ++wi)
@@ -1238,8 +1249,8 @@ bool CSantecDriver::TakeReferenceOnRoutes(const ReferenceConfig& config)
                     std::string ilRefResp = Query(ilQuery.str());
                     double ilRefValue = atof(ilRefResp.c_str());
 
-                    m_logger.Info("CH%d DET%d @%d nm IL ref=%.4f dB (raw=%s)",
-                        channel, m_detectorNum, wavNm, ilRefValue, ilRefResp.c_str());
+                    m_logger.Info("CH%d DET%d @%d nm IL ref=%.4f dB len=%.3f m (raw=%s)",
+                        channel, m_detectorNum, wavNm, ilRefValue, rlRefLength, ilRefResp.c_str());
 
                     if (!config.useOverride && IsIlReferenceSuspect(ilRefValue))
                     {

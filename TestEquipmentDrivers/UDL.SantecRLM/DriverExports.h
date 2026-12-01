@@ -118,7 +118,8 @@ DRIVER_C_API BOOL WINAPI DriverBindRemoteDetector(HANDLE hDriver,
 DRIVER_C_API BOOL WINAPI DriverSetChannelRouteMode(HANDLE hDriver, int routeMode,
                                                    int externalSwitchNum);
 
-// 对已 ConfigureChannels × ConfigureWavelengths 逐路由做光学参考（REF:RL + REF:IL:DET#）。
+// 对已 ConfigureChannels × ConfigureWavelengths 逐路由做光学参考：
+// 每纤 SelectRoute 后 REF:RL/REF:RL?（长度可逐纤略有偏差），再 REF:IL:DET#。
 // 失败时 DriverGetLastFailedChannel 返回失败通道号（供 Host 提示「光纤 Na/b」）。
 DRIVER_C_API BOOL WINAPI DriverTakeReferenceOnRoutes(HANDLE hDriver, BOOL bOverride,
                                                      double ilValue, double lengthValue);
