@@ -8,8 +8,12 @@
 #include <msclr/marshal_cppstd.h>
 
 using namespace System;
+using namespace System::Collections;
 using namespace System::Collections::Generic;
 using namespace System::Diagnostics;
+using namespace System::IO;
+using namespace System::Net;
+using namespace System::Reflection;
 using namespace System::Runtime::InteropServices;
 using namespace Santec::Hardware::Devices::General;
 using namespace Santec::Hardware::Devices::Polarity;
@@ -17,9 +21,18 @@ using namespace Santec::Hardware::Devices::ReturnLoss;
 using namespace Santec::Hardware::Exceptions;
 using namespace Santec::Hardware::Services;
 
+#ifdef GetTempPath
+#undef GetTempPath
+#endif
+
+SP_CLI_LogCallback g_polarityCliLogCallback = nullptr;
+
 namespace {
 
 const int kSP_OK = 0;
+const int kSP_LOG_INFO = 1;
+const int kSP_LOG_WARNING = 2;
+const int kSP_LOG_ERROR = 3;
 const int kSP_E_INVALID_ARGUMENT = -1;
 const int kSP_E_INVALID_STATE = -2;
 const int kSP_E_RDSP_NOT_FOUND = -10;
@@ -85,6 +98,19 @@ void PolarityCliSession::SetError(String^ msg)
     m_lastError = ctx.marshal_as<std::string>(msg);
 }
 
+void PolarityCliSession::Log(int level, String^ msg)
+{
+    if (g_polarityCliLogCallback == nullptr || msg == nullptr)
+        return;
+    msclr::interop::marshal_context ctx;
+    std::string s = ctx.marshal_as<std::string>(msg);
+    g_polarityCliLogCallback(level, "Cli", s.c_str());
+}
+
+void PolarityCliSession::LogInfo(String^ msg) { Log(kSP_LOG_INFO, msg); }
+void PolarityCliSession::LogWarn(String^ msg) { Log(kSP_LOG_WARNING, msg); }
+void PolarityCliSession::LogError(String^ msg) { Log(kSP_LOG_ERROR, msg); }
+
 int PolarityCliSession::CopyToUtf8(String^ src, char* buffer, uint32_t capacity, uint32_t* required)
 {
     msclr::interop::marshal_context ctx;
@@ -106,6 +132,12 @@ void PolarityCliSession::CleanupHardware()
     {
         if (static_cast<IRDP^>(m_rdp) != nullptr)
         {
+            try
+            {
+                // Best-effort: end mapping if still active, then uninit.
+                WaitTask(m_rdp->EndMappingPolarityAsync());
+            }
+            catch (...) {}
             try { safe_cast<IDevice^>(m_rdp)->Uninitialize(); } catch (...) {}
             m_rdp = nullptr;
         }
@@ -122,6 +154,42 @@ void PolarityCliSession::CleanupHardware()
     m_opened = false;
 }
 
+DeviceDetector^ PolarityCliSession::SelectRemoteDetector(String^ preferredRdspSerial)
+{
+    if (static_cast<IRLM^>(m_rlm) == nullptr || m_rlm->Detectors == nullptr ||
+        m_rlm->Detectors->Count <= 0)
+        return nullptr;
+
+    DeviceDetector^ fallback = m_rlm->Detectors[0];
+    DeviceDetector^ rdspPick = nullptr;
+
+    for (int i = 0; i < m_rlm->Detectors->Count; ++i)
+    {
+        DeviceDetector^ d = m_rlm->Detectors[i];
+        if (d == nullptr)
+            continue;
+        String^ info = d->ToString();
+        LogInfo(String::Format("Detector[{0}] Index={1} IsRDSP={2} info={3}",
+            i, d->Index, d->IsRDSP, info != nullptr ? info : "(null)"));
+
+        if (preferredRdspSerial != nullptr && preferredRdspSerial->Length > 0 &&
+            info != nullptr &&
+            info->IndexOf(preferredRdspSerial, StringComparison::OrdinalIgnoreCase) >= 0)
+            return d;
+
+        if (d->IsRDSP && rdspPick == nullptr)
+            rdspPick = d;
+    }
+
+    if (rdspPick != nullptr)
+        return rdspPick;
+
+    // Prefer highest index when multiple non-tagged detectors (common Remote Head layout).
+    if (m_rlm->Detectors->Count > 1)
+        fallback = m_rlm->Detectors[m_rlm->Detectors->Count - 1];
+    return fallback;
+}
+
 int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
 {
     if (!params || params->structSize < sizeof(SP_CLI_OPEN_PARAMS))
@@ -130,31 +198,69 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
         return kSP_E_INVALID_STATE;
 
     m_cancel = false;
+    m_diagPaths.clear();
     m_fiberCount = params->fiberCount;
     if (m_fiberCount != 12 && m_fiberCount != 24)
         m_fiberCount = 12;
 
     String^ wantRlm = FromUtf8(params->rlmSerialUtf8);
+    String^ rlmAddress = FromUtf8(params->rlmAddressUtf8);
+    m_diagDir.clear();
+    if (params->diagDirUtf8 && params->diagDirUtf8[0])
+    {
+        msclr::interop::marshal_context ctx;
+        m_diagDir = ctx.marshal_as<std::string>(gcnew String(params->diagDirUtf8));
+    }
+    else
+    {
+        String^ tmp = Path::Combine(Environment::GetEnvironmentVariable("TEMP"), "UDL.SantecPolarity");
+        msclr::interop::marshal_context ctx;
+        m_diagDir = ctx.marshal_as<std::string>(tmp);
+    }
 
     try
     {
+        LogInfo(String::Format(
+            "Open begin fibers={0} link={1} wantSN={2}",
+            m_fiberCount,
+            (rlmAddress != nullptr && rlmAddress->Length > 0) ? rlmAddress : "USB",
+            wantRlm != nullptr ? wantRlm : "(any)"));
+
         m_factory = gcnew RDPFactory();
         m_detect = gcnew HardwareDetectionService();
 
         if (!m_factory->CheckForCamera())
         {
             SetError("Could not find RD-P/RD-SP camera (CheckForCamera failed)");
+            LogError(gcnew String(m_lastError.c_str()));
             CleanupHardware();
             return kSP_E_RDSP_NOT_FOUND;
         }
-
-        List<IRLM^>^ rlms = WaitTask(
-            m_detect->DetectHardwareAsync<IRLM^>(EConnectionTypesToDetect::USB));
+        LogInfo("CheckForCamera OK");
 
         IRLM^ chosen = nullptr;
-        for (int i = 0; i < rlms->Count; ++i)
+
+        if (rlmAddress != nullptr && rlmAddress->Length > 0)
         {
-            IRLM^ detected = rlms[i];
+            IPAddress^ ip = nullptr;
+            if (!IPAddress::TryParse(rlmAddress, ip))
+            {
+                SetError("Invalid rlmAddressUtf8 (expect IPv4)");
+                LogError(gcnew String(m_lastError.c_str()));
+                CleanupHardware();
+                return kSP_E_INVALID_ARGUMENT;
+            }
+            LogInfo("Detect RLM via IP " + rlmAddress);
+            ValueTuple<bool, IRLM^> detectResult = WaitTask(
+                m_detect->TryDetectIPDeviceAsync<IRLM^>(ip));
+            if (!detectResult.Item1 || detectResult.Item2 == nullptr)
+            {
+                SetError("TryDetectIPDeviceAsync failed for RLM IP " + rlmAddress);
+                LogError(gcnew String(m_lastError.c_str()));
+                CleanupHardware();
+                return kSP_E_RLM_NOT_FOUND;
+            }
+            IRLM^ detected = detectResult.Item2;
             WaitTask(detected->InitializeAsync());
             if (wantRlm != nullptr)
             {
@@ -162,20 +268,60 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
                 if (sn == nullptr || !sn->Equals(wantRlm, StringComparison::OrdinalIgnoreCase))
                 {
                     safe_cast<IDevice^>(detected)->Uninitialize();
-                    continue;
+                    SetError("RLM at IP found but serial mismatch");
+                    LogError(String::Format("serial mismatch got={0} want={1}",
+                        sn != nullptr ? sn : "(null)", wantRlm));
+                    CleanupHardware();
+                    return kSP_E_RLM_NOT_FOUND;
                 }
             }
-            if (m_factory->CheckIfRLMMeetsHardwareRequirements(detected))
+            if (!m_factory->CheckIfRLMMeetsHardwareRequirements(detected))
             {
-                chosen = detected;
-                break;
+                safe_cast<IDevice^>(detected)->Uninitialize();
+                SetError("RLM at IP does not meet RD-P/RD-SP hardware requirements");
+                LogError(gcnew String(m_lastError.c_str()));
+                CleanupHardware();
+                return kSP_E_HARDWARE_NOT_SUPPORTED;
             }
-            safe_cast<IDevice^>(detected)->Uninitialize();
+            chosen = detected;
+        }
+        else
+        {
+            LogInfo("Detect RLM via USB...");
+            List<IRLM^>^ rlms = WaitTask(
+                m_detect->DetectHardwareAsync<IRLM^>(EConnectionTypesToDetect::USB));
+            LogInfo(String::Format("USB RLM count={0}", rlms->Count));
+
+            for (int i = 0; i < rlms->Count; ++i)
+            {
+                IRLM^ detected = rlms[i];
+                WaitTask(detected->InitializeAsync());
+                String^ sn = detected->SerialNumber;
+                LogInfo(String::Format("USB[{0}] SN={1}", i, sn != nullptr ? sn : "(null)"));
+                if (wantRlm != nullptr)
+                {
+                    if (sn == nullptr || !sn->Equals(wantRlm, StringComparison::OrdinalIgnoreCase))
+                    {
+                        safe_cast<IDevice^>(detected)->Uninitialize();
+                        LogInfo("  skip (serial filter)");
+                        continue;
+                    }
+                }
+                if (m_factory->CheckIfRLMMeetsHardwareRequirements(detected))
+                {
+                    chosen = detected;
+                    LogInfo("  selected (meets RD-SP requirements)");
+                    break;
+                }
+                safe_cast<IDevice^>(detected)->Uninitialize();
+                LogInfo("  skip (hardware requirements)");
+            }
         }
 
         if (chosen == nullptr)
         {
-            SetError("No RLM meets RD-P/RD-SP hardware requirements (or serial mismatch)");
+            SetError("No RLM meets RD-P/RD-SP hardware requirements (USB empty or serial mismatch)");
+            LogError(gcnew String(m_lastError.c_str()));
             CleanupHardware();
             return kSP_E_RLM_NOT_FOUND;
         }
@@ -183,18 +329,30 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
         m_rlm = chosen;
         m_rdp = m_factory->CreateRDP(m_rlm);
         WaitTask(m_rdp->InitializeAsync());
+        LogInfo("CreateRDP + Initialize OK");
 
         CopyNarrow(m_snapshot.rlmSerial, sizeof(m_snapshot.rlmSerial), m_rlm->SerialNumber);
         CopyNarrow(m_snapshot.rlmPartNumber, sizeof(m_snapshot.rlmPartNumber), "RLM-100");
         CopyNarrow(m_snapshot.osxPartNumber, sizeof(m_snapshot.osxPartNumber), "OSX-100");
         CopyNarrow(m_snapshot.rdspPartNumber, sizeof(m_snapshot.rdspPartNumber), "RD-SP-100");
-        CopyNarrow(m_snapshot.rdspSerial, sizeof(m_snapshot.rdspSerial), "");
-
-        DeviceDetector^ detector = nullptr;
-        if (m_rlm->Detectors != nullptr && m_rlm->Detectors->Count > 0)
-            detector = m_rlm->Detectors[0];
+        String^ wantRdsp = nullptr;
+        if (params->rdspSerialUtf8 && params->rdspSerialUtf8[0])
+            wantRdsp = gcnew String(params->rdspSerialUtf8);
+        CopyNarrow(m_snapshot.rdspSerial, sizeof(m_snapshot.rdspSerial),
+            wantRdsp != nullptr ? wantRdsp : "");
+        DeviceDetector^ detector = SelectRemoteDetector(wantRdsp);
         m_snapshot.isRdsp = (detector != nullptr && detector->IsRDSP) ? 1 : 0;
         m_snapshot.remoteDetectorIndex = (detector != nullptr) ? detector->Index : -1;
+        if (detector != nullptr)
+        {
+            try
+            {
+                String^ detInfo = detector->ToString();
+                if (detInfo != nullptr && detInfo->Length > 0 && m_snapshot.rdspSerial[0] == '\0')
+                    CopyNarrow(m_snapshot.rdspSerial, sizeof(m_snapshot.rdspSerial), detInfo);
+            }
+            catch (...) {}
+        }
         m_snapshot.switchChannelCount = static_cast<int32_t>(m_fiberCount);
         m_snapshot.polarityWavelengthNm = 1310;
         m_snapshot.rlmOutputCount = 1;
@@ -202,11 +360,16 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
 
         m_opened = true;
         SetError(nullptr);
+        LogInfo(String::Format(
+            "Open complete SN={0} isRDSP={1} detIdx={2} fibers={3}",
+            m_rlm->SerialNumber != nullptr ? m_rlm->SerialNumber : "(null)",
+            m_snapshot.isRdsp, m_snapshot.remoteDetectorIndex, m_fiberCount));
         return kSP_OK;
     }
     catch (Exception^ ex)
     {
         SetError(ex->ToString());
+        LogError(ex->ToString());
         CleanupHardware();
         return kSP_E_HARDWARE_NOT_SUPPORTED;
     }
@@ -310,12 +473,14 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
     Stopwatch^ sw = Stopwatch::StartNew();
     try
     {
+        LogInfo(String::Format("Mapping begin fibers={0}", fiberCount));
         m_rdp->SetMappingMode(EMappingMode::MPO);
         m_rdp->SetMappingSensitivity(EMappingSensitivity::Connector);
         WaitTask(m_rdp->SetLossCompensationAsync(0));
 
         WaitTask(m_rdp->StartMappingPolarityAsync(fiberCount));
         WaitTask(m_rlm->SetInteractionModeAsync(EInteractionMode::Remote));
+        LogInfo("StartMappingPolarity + Remote mode OK");
 
         int wavelength = 1310;
         bool foundWl = false;
@@ -332,18 +497,31 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
         if (!foundWl && m_rlm->Wavelengths->Count > 0)
             wavelength = m_rlm->Wavelengths[0];
         m_snapshot.polarityWavelengthNm = wavelength;
+        LogInfo(String::Format("Wavelength={0} nm", wavelength));
 
         WaitTask(m_rlm->TurnOnLaserAsync(wavelength));
         WaitTask(m_rlm->ChangeOutputChannelAsync(1));
+        LogInfo("Laser ON, output channel=1");
 
-        DeviceDetector^ detector = nullptr;
-        if (m_rlm->Detectors != nullptr && m_rlm->Detectors->Count > 0)
-            detector = m_rlm->Detectors[0];
+        DeviceDetector^ detector = SelectRemoteDetector(nullptr);
+        if (m_snapshot.remoteDetectorIndex >= 0 && m_rlm->Detectors != nullptr)
+        {
+            for (int di = 0; di < m_rlm->Detectors->Count; ++di)
+            {
+                DeviceDetector^ d = m_rlm->Detectors[di];
+                if (d != nullptr && d->Index == m_snapshot.remoteDetectorIndex)
+                {
+                    detector = d;
+                    break;
+                }
+            }
+        }
 
         for (int i = 0; i < fiberCount; ++i)
         {
             if (m_cancel)
             {
+                LogWarn(String::Format("Cancel at fiber {0}/{1}", i + 1, fiberCount));
                 try { WaitTask(m_rlm->TurnOffLaserAsync()); } catch (...) {}
                 try { WaitTask(m_rdp->EndMappingPolarityAsync()); } catch (...) {}
                 SetError("Mapping cancelled");
@@ -363,10 +541,14 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
             WaitTask(m_rlm->ChangeSwitchChannelAsync(1, i + 1));
             const bool fiberDetected = WaitTask(m_rdp->CollectOutputMappingDataAsync(i + 1));
             detectedFlags[i] = fiberDetected;
+            LogInfo(String::Format(
+                "Fiber {0}/{1} SW1->{2} Collect={3}",
+                i + 1, fiberCount, i + 1, fiberDetected ? "true" : "false"));
         }
 
         WaitTask(m_rlm->TurnOffLaserAsync());
         WaitTask(m_rlm->SetInteractionModeAsync(EInteractionMode::Local));
+        LogInfo("Laser OFF, Local mode; ProcessMappingData...");
 
         List<Nullable<int>>^ expectedNullable = gcnew List<Nullable<int>>();
         for (int i = 0; i < expected->Count; ++i)
@@ -379,12 +561,15 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
         }
         catch (PolarityMappingFailedException^ ex)
         {
-            // Diagnostic images are OpenCvSharp::Mat in 2.3.1.0; persist in a later pass with OpenCvSharp package.
+            LogError("ProcessMappingData failed: " + ex->Message);
+            SaveDiagnosticImages(ex);
             try { WaitTask(m_rdp->EndMappingPolarityAsync()); } catch (...) {}
             SetError(ex->Message);
-            m_summary.diagnosticImageCount = 0;
+            m_summary.diagnosticImageCount = static_cast<uint32_t>(m_diagPaths.size());
             sw->Stop();
             m_summary.elapsedMs = static_cast<uint64_t>(sw->ElapsedMilliseconds);
+            LogInfo(String::Format("Diag images={0} elapsedMs={1}",
+                m_summary.diagnosticImageCount, m_summary.elapsedMs));
             return kSP_E_MAPPING_FAILED;
         }
 
@@ -394,10 +579,15 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
         sw->Stop();
         m_summary.elapsedMs = static_cast<uint64_t>(sw->ElapsedMilliseconds);
         SetError(nullptr);
+        LogInfo(String::Format(
+            "Mapping done pass={0} ok={1} fail={2} elapsedMs={3}",
+            m_summary.overallPass, m_summary.passCount, m_summary.failCount,
+            m_summary.elapsedMs));
         return kSP_OK;
     }
     catch (Exception^ ex)
     {
+        LogError(ex->ToString());
         try { WaitTask(m_rlm->TurnOffLaserAsync()); } catch (...) {}
         try
         {
@@ -412,9 +602,78 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
     }
 }
 
+void PolarityCliSession::SaveDiagnosticImages(Exception^ ex)
+{
+    m_diagPaths.clear();
+    try
+    {
+        String^ dir = gcnew String(m_diagDir.c_str());
+        if (String::IsNullOrEmpty(dir))
+            dir = Path::Combine(Environment::GetEnvironmentVariable("TEMP"), "UDL.SantecPolarity");
+        Directory::CreateDirectory(dir);
+        String^ stamp = DateTime::Now.ToString("yyyyMMdd_HHmmss");
+
+        if (ex == nullptr)
+            return;
+
+        // Avoid importing OpenCvSharp::Mat into C++/CLI: read images via reflection.
+        PropertyInfo^ imagesProp = ex->GetType()->GetProperty("PolarityMappingDetectorImages");
+        if (imagesProp == nullptr)
+            return;
+        Object^ listObj = imagesProp->GetValue(ex, nullptr);
+        if (listObj == nullptr)
+            return;
+
+        System::Collections::IEnumerable^ list =
+            safe_cast<System::Collections::IEnumerable^>(listObj);
+        int index = 0;
+        for each (Object^ imgObj in list)
+        {
+            if (imgObj == nullptr)
+                continue;
+            ++index;
+            String^ path = Path::Combine(dir,
+                String::Format("mapping_fail_{0}_det{1}.png", stamp, index));
+            Type^ t = imgObj->GetType();
+            MethodInfo^ mi = t->GetMethod("SaveImage", gcnew array<Type^>{ String::typeid });
+            if (mi != nullptr)
+            {
+                mi->Invoke(imgObj, gcnew array<Object^>{ path });
+            }
+            else
+            {
+                array<Assembly^>^ assemblies = AppDomain::CurrentDomain->GetAssemblies();
+                for (int ai = 0; ai < assemblies->Length; ++ai)
+                {
+                    Type^ ext = assemblies[ai]->GetType("OpenCvSharp.MatExtension");
+                    if (ext == nullptr)
+                        continue;
+                    mi = ext->GetMethod("SaveImage", BindingFlags::Public | BindingFlags::Static);
+                    if (mi != nullptr)
+                    {
+                        mi->Invoke(nullptr, gcnew array<Object^>{ imgObj, path });
+                        break;
+                    }
+                }
+            }
+            if (File::Exists(path))
+            {
+                msclr::interop::marshal_context ctx;
+                m_diagPaths.push_back(ctx.marshal_as<std::string>(path));
+            }
+        }
+    }
+    catch (Exception^ saveEx)
+    {
+        String^ baseMsg = (ex != nullptr) ? ex->Message : "mapping failed";
+        SetError(baseMsg + " | diag save: " + saveEx->Message);
+    }
+}
+
 int PolarityCliSession::Cancel()
 {
     m_cancel = true;
+    LogWarn("Cancel flag set (takes effect between fibers)");
     return kSP_OK;
 }
 

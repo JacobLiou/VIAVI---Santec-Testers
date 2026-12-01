@@ -12,3 +12,4 @@ EXPORTS
     SP_Cli_GetFibers
     SP_Cli_GetDiagnosticPath
     SP_Cli_GetLastError
+    SP_Cli_SetLogCallback

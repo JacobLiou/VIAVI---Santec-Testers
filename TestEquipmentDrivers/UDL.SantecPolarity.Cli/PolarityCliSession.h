@@ -34,8 +34,15 @@ public:
 
 private:
     void SetError(System::String^ msg);
+    void Log(int level, System::String^ msg);
+    void LogInfo(System::String^ msg);
+    void LogWarn(System::String^ msg);
+    void LogError(System::String^ msg);
     int CopyToUtf8(System::String^ src, char* buffer, uint32_t capacity, uint32_t* required);
     void CleanupHardware();
+    // Prefer IsRDSP / preferred serial; never silently bind front-panel when RD-SP exists.
+    Santec::Hardware::Devices::General::DeviceDetector^ SelectRemoteDetector(
+        System::String^ preferredRdspSerial);
     void FillResults(System::Collections::Generic::IReadOnlyList<System::Nullable<int>>^ map,
                      System::Collections::Generic::List<int>^ expected,
                      System::Collections::Generic::List<bool>^ detected);
@@ -51,10 +58,13 @@ private:
         task->GetAwaiter().GetResult();
     }
 
+    void SaveDiagnosticImages(System::Exception^ ex);
+
     bool m_opened;
     volatile bool m_cancel;
     uint32_t m_fiberCount;
     std::string m_lastError;
+    std::string m_diagDir;
     SP_CLI_SNAPSHOT m_snapshot;
     SP_CLI_SUMMARY m_summary;
     std::vector<SP_CLI_FIBER_RESULT> m_fibers;

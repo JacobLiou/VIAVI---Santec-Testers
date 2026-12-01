@@ -12,3 +12,5 @@ EXPORTS
     SP_GetDiagnosticPathUtf8
     SP_GetLastErrorUtf8
     SP_Close
+    SP_SetLogCallback
+    SP_GetSessionLogPathUtf8

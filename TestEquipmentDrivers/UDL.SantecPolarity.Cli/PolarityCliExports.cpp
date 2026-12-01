@@ -1,6 +1,8 @@
 #include "PolarityCliSession.h"
 #include <new>
 
+extern SP_CLI_LogCallback g_polarityCliLogCallback;
+
 extern "C" {
 
 int __stdcall SP_Cli_Create(SP_CLI_HANDLE* handle)
@@ -101,6 +103,11 @@ int __stdcall SP_Cli_GetLastError(SP_CLI_HANDLE handle, char* buffer, uint32_t c
     if (!s)
         return -1;
     return s->GetLastErrorMsg(buffer, capacity, required);
+}
+
+void __stdcall SP_Cli_SetLogCallback(SP_CLI_LogCallback callback)
+{
+    g_polarityCliLogCallback = callback;
 }
 
 } // extern "C"

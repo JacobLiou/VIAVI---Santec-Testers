@@ -31,10 +31,13 @@ private:
     void PullCliError();
     SP_STATUS CopyUtf8(const std::string& src, char* buffer, uint32_t capacity, uint32_t* required);
     void BuildDefaultExpected(uint32_t fiberCount);
+    void BuildReverseExpected(uint32_t fiberCount);
+    bool LoadExpectedFromProfile(const char* profilePathUtf8, uint32_t fiberCount);
 
     bool m_opened;
     std::string m_lastError;
     std::string m_rlmSerial;
+    std::string m_rlmAddress;
     uint32_t m_fiberCount;
     std::vector<int32_t> m_expectedMap;
     SP_HARDWARE_SNAPSHOT m_snapshot;

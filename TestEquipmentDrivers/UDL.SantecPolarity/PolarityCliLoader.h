@@ -20,6 +20,7 @@ public:
     typedef int (__stdcall *Fn_GetFibers)(SP_CLI_HANDLE, SP_CLI_FIBER_RESULT*, uint32_t, uint32_t*);
     typedef int (__stdcall *Fn_GetDiagnosticPath)(SP_CLI_HANDLE, uint32_t, char*, uint32_t, uint32_t*);
     typedef int (__stdcall *Fn_GetLastErrorMsg)(SP_CLI_HANDLE, char*, uint32_t, uint32_t*);
+    typedef void (__stdcall *Fn_SetLogCallback)(SP_CLI_LogCallback);
 
     CPolarityCliLoader();
     ~CPolarityCliLoader();
@@ -41,6 +42,7 @@ public:
     Fn_GetFibers GetFibers;
     Fn_GetDiagnosticPath GetDiagnosticPath;
     Fn_GetLastErrorMsg GetLastErrorMsg;
+    Fn_SetLogCallback SetLogCallback;
 
 private:
     bool Resolve(const char* name, FARPROC* out);

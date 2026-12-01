@@ -22,6 +22,8 @@ typedef struct SP_CLI_OPEN_PARAMS
     uint32_t fiberCount;          // 12 or 24; 0 => 12
     uint32_t connectTimeoutMs;
     uint32_t mappingTimeoutMs;
+    const char* rlmAddressUtf8;   // IPv4; NULL/empty => USB detect
+    const char* diagDirUtf8;      // optional dir for mapping-failure PNGs
 } SP_CLI_OPEN_PARAMS;
 
 typedef struct SP_CLI_FIBER_RESULT
@@ -88,6 +90,10 @@ int __stdcall SP_Cli_GetLastError(SP_CLI_HANDLE handle,
                                   char* buffer,
                                   uint32_t capacity,
                                   uint32_t* required);
+
+// level: 0=DEBUG 1=INFO 2=WARN 3=ERROR（与 SP_LogCallback 一致）
+typedef void (__stdcall *SP_CLI_LogCallback)(int level, const char* source, const char* message);
+void __stdcall SP_Cli_SetLogCallback(SP_CLI_LogCallback callback);
 
 #ifdef __cplusplus
 }

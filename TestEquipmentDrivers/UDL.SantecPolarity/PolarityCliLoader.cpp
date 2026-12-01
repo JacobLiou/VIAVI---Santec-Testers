@@ -32,6 +32,7 @@ CPolarityCliLoader::CPolarityCliLoader()
     , GetFibers(NULL)
     , GetDiagnosticPath(NULL)
     , GetLastErrorMsg(NULL)
+    , SetLogCallback(NULL)
     , m_module(NULL)
 {
     m_error[0] = '\0';
@@ -56,6 +57,7 @@ void CPolarityCliLoader::ClearFns()
     GetFibers = NULL;
     GetDiagnosticPath = NULL;
     GetLastErrorMsg = NULL;
+    SetLogCallback = NULL;
 }
 
 bool CPolarityCliLoader::Resolve(const char* name, FARPROC* out)
@@ -132,6 +134,8 @@ bool CPolarityCliLoader::Load()
     GetDiagnosticPath = reinterpret_cast<Fn_GetDiagnosticPath>(p);
     if (!Resolve("SP_Cli_GetLastError", &p)) { Unload(); return false; }
     GetLastErrorMsg = reinterpret_cast<Fn_GetLastErrorMsg>(p);
+    if (!Resolve("SP_Cli_SetLogCallback", &p)) { Unload(); return false; }
+    SetLogCallback = reinterpret_cast<Fn_SetLogCallback>(p);
 
     SetErr(m_error, sizeof(m_error), "");
     return true;

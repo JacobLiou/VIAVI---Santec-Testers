@@ -1,7 +1,10 @@
 #include "stdafx.h"
 #include "SPExports.h"
 #include "PolaritySession.h"
+#include "PolarityLogger.h"
+#include <cstring>
 #include <new>
+#include <string>
 
 namespace {
 
@@ -112,4 +115,27 @@ SP_STATUS SP_CALL SP_Close(SP_HANDLE handle)
     if (!session)
         return SP_E_INVALID_ARGUMENT;
     return session->Close();
+}
+
+void SP_CALL SP_SetLogCallback(SP_LogCallback callback)
+{
+    PolarityLog::SetCallback(callback);
+    const std::string path = PolarityLog::GetSessionLogPath();
+    PolarityLog::Infof("SP", "Log callback %s; session file: %s",
+        callback ? "set" : "cleared", path.c_str());
+}
+
+SP_STATUS SP_CALL SP_GetSessionLogPathUtf8(
+    char* buffer, uint32_t capacity, uint32_t* required)
+{
+    const std::string path = PolarityLog::GetSessionLogPath();
+    const uint32_t need = static_cast<uint32_t>(path.size() + 1);
+    if (required)
+        *required = need;
+    if (!buffer || capacity == 0)
+        return SP_OK; // size query
+    if (capacity < need)
+        return SP_E_INVALID_ARGUMENT;
+    std::memcpy(buffer, path.c_str(), need);
+    return SP_OK;
 }

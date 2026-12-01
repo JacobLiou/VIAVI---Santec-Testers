@@ -147,6 +147,7 @@
   <ItemGroup>
     <ClInclude Include="PolarityCliLoader.h" />
     <ClInclude Include="PolaritySession.h" />
+    <ClInclude Include="PolarityLogger.h" />
     <ClInclude Include="SPExports.h" />
     <ClInclude Include="SPTypes.h" />
     <ClInclude Include="stdafx.h" />
@@ -157,6 +158,7 @@
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="PolarityCliLoader.cpp" />
+    <ClCompile Include="PolarityLogger.cpp" />
     <ClCompile Include="PolaritySession.cpp" />
     <ClCompile Include="SPExports.cpp" />
     <ClCompile Include="stdafx.cpp">

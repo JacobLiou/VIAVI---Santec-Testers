@@ -1,8 +1,18 @@
 #include "stdafx.h"
 #include "PolaritySession.h"
+#include "PolarityLogger.h"
 #include <cstring>
+#include <cstddef>
+#include <fstream>
+#include <sstream>
+#include <cctype>
 
 namespace {
+
+void __stdcall ForwardCliLog(int level, const char* source, const char* message)
+{
+    PolarityLog::Write(level, source && source[0] ? source : "Cli", message ? message : "");
+}
 
 void CopyCStr(char* dest, size_t destSize, const char* src)
 {
@@ -89,40 +99,128 @@ void CPolaritySession::BuildDefaultExpected(uint32_t fiberCount)
         m_expectedMap.push_back(static_cast<int32_t>(i));
 }
 
+void CPolaritySession::BuildReverseExpected(uint32_t fiberCount)
+{
+    m_expectedMap.clear();
+    m_expectedMap.reserve(fiberCount);
+    for (uint32_t i = fiberCount; i >= 1; --i)
+        m_expectedMap.push_back(static_cast<int32_t>(i));
+}
+
+bool CPolaritySession::LoadExpectedFromProfile(const char* profilePathUtf8, uint32_t fiberCount)
+{
+    if (!profilePathUtf8 || !profilePathUtf8[0])
+        return false;
+
+    // Literal keyword (TestApp / integrators)
+    std::string key = profilePathUtf8;
+    for (char& c : key)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (key == "reverse")
+    {
+        BuildReverseExpected(fiberCount);
+        return true;
+    }
+    if (key == "straight" || key == "default")
+    {
+        BuildDefaultExpected(fiberCount);
+        return true;
+    }
+
+    std::ifstream in(profilePathUtf8);
+    if (!in)
+        return false;
+
+    m_expectedMap.clear();
+    std::string token;
+    char ch;
+    std::string cur;
+    while (in.get(ch) || !cur.empty())
+    {
+        const bool eof = !in;
+        if (!eof && (std::isdigit(static_cast<unsigned char>(ch)) || ch == '-'))
+        {
+            cur.push_back(ch);
+        }
+        else
+        {
+            if (!cur.empty())
+            {
+                m_expectedMap.push_back(static_cast<int32_t>(std::atoi(cur.c_str())));
+                cur.clear();
+            }
+            if (eof)
+                break;
+        }
+    }
+    if (m_expectedMap.size() != fiberCount)
+    {
+        BuildDefaultExpected(fiberCount);
+        return false;
+    }
+    return true;
+}
+
 SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
 {
-    if (!options || options->structSize < sizeof(SP_OPEN_OPTIONS))
+    // Accept v1 (without address/fiber) or full current sizeof.
+    const uint32_t kMinSize = offsetof(SP_OPEN_OPTIONS, mappingTimeoutMs) + sizeof(uint32_t);
+    if (!options || options->structSize < kMinSize)
         return SP_E_INVALID_ARGUMENT;
     if (m_opened)
         return SP_E_INVALID_STATE;
 
     m_rlmSerial = options->rlmSerialUtf8 ? options->rlmSerialUtf8 : "";
-    if (!m_rlmLock.TryAcquire(m_rlmSerial.c_str(), 0))
+    m_rlmAddress.clear();
+    if (options->structSize >= sizeof(SP_OPEN_OPTIONS) && options->rlmAddressUtf8)
+        m_rlmAddress = options->rlmAddressUtf8;
+
+    const char* lockKey = !m_rlmSerial.empty() ? m_rlmSerial.c_str()
+        : (!m_rlmAddress.empty() ? m_rlmAddress.c_str() : "");
+    if (!m_rlmLock.TryAcquire(lockKey, 0))
     {
         SetError("RLM device lock busy (Global\\UDL_SANTEC_RLM100_*); another session owns this RLM");
+        PolarityLog::Errorf("Native", "Open blocked: device lock busy key=%s",
+            lockKey[0] ? lockKey : "(empty)");
         return SP_E_DEVICE_BUSY;
     }
 
     if (!m_cli.Load())
     {
         SetError(m_cli.LoaderError());
+        PolarityLog::Errorf("Native", "Cli Load failed: %s", m_cli.LoaderError());
         m_rlmLock.Release();
         return SP_E_WORKER_UNAVAILABLE;
     }
+
+    if (m_cli.SetLogCallback)
+        m_cli.SetLogCallback(&ForwardCliLog);
 
     const int createRc = m_cli.Create(&m_cliHandle);
     if (createRc != SP_OK || !m_cliHandle)
     {
         SetError("SP_Cli_Create failed");
+        PolarityLog::Errorf("Native", "SP_Cli_Create failed rc=%d", createRc);
         m_cli.Unload();
         m_rlmLock.Release();
         return createRc != SP_OK ? static_cast<SP_STATUS>(createRc) : SP_E_INTERNAL;
     }
 
     m_fiberCount = 12;
-    // Prefer 24 when station uses full OSX 1x24; callers may pass fiber count via profile later.
-    // For now: if mappingTimeoutMs field abused? Keep 12 default; profilePath reserved.
-    BuildDefaultExpected(m_fiberCount);
+    if (options->structSize >= sizeof(SP_OPEN_OPTIONS) &&
+        (options->fiberCount == 12 || options->fiberCount == 24))
+    {
+        m_fiberCount = options->fiberCount;
+    }
+    if (!LoadExpectedFromProfile(options->profilePathUtf8, m_fiberCount))
+        BuildDefaultExpected(m_fiberCount);
+
+    PolarityLog::Infof("Native", "Open start fibers=%u link=%s sn=%s profile=%s",
+        m_fiberCount,
+        m_rlmAddress.empty() ? "USB" : m_rlmAddress.c_str(),
+        m_rlmSerial.empty() ? "(any)" : m_rlmSerial.c_str(),
+        options->profilePathUtf8 && options->profilePathUtf8[0]
+            ? options->profilePathUtf8 : "straight");
 
     SP_CLI_OPEN_PARAMS params;
     std::memset(&params, 0, sizeof(params));
@@ -134,6 +232,8 @@ SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
     params.fiberCount = m_fiberCount;
     params.connectTimeoutMs = options->connectTimeoutMs;
     params.mappingTimeoutMs = options->mappingTimeoutMs;
+    params.rlmAddressUtf8 = m_rlmAddress.empty() ? NULL : m_rlmAddress.c_str();
+    params.diagDirUtf8 = NULL;
 
     const int openRc = m_cli.Open(m_cliHandle, &params);
     if (openRc != SP_OK)
@@ -141,6 +241,8 @@ SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
         PullCliError();
         if (m_lastError.empty())
             SetError("SP_Cli_Open failed");
+        PolarityLog::Errorf("Native", "SP_Cli_Open failed rc=%d err=%s",
+            openRc, m_lastError.c_str());
         m_cli.Destroy(m_cliHandle);
         m_cliHandle = NULL;
         m_cli.Unload();
@@ -164,36 +266,59 @@ SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
         m_snapshot.switchChannelCount = snap.switchChannelCount;
         m_snapshot.polarityWavelengthNm = snap.polarityWavelengthNm;
         m_snapshot.remoteDetectorIndex = snap.remoteDetectorIndex;
-        if (snap.switchChannelCount > 0 && snap.switchChannelCount <= 24)
-        {
-            m_fiberCount = static_cast<uint32_t>(snap.switchChannelCount >= 24 ? 24 : 12);
-            if (params.fiberCount == 12 || params.fiberCount == 24)
-                m_fiberCount = params.fiberCount;
-            BuildDefaultExpected(m_fiberCount);
-        }
+        // Keep caller-selected fiberCount / expected map; only fill empty serial from device.
+        if (m_rlmSerial.empty() && snap.rlmSerial[0])
+            m_rlmSerial = snap.rlmSerial;
     }
 
     m_opened = true;
     SetError("");
+    PolarityLog::Infof("Native", "Open OK rlmSN=%s fibers=%u wl=%d",
+        m_snapshot.rlmSerial, m_fiberCount, m_snapshot.polarityWavelengthNm);
     return SP_OK;
 }
 
 SP_STATUS CPolaritySession::Close()
 {
-    if (m_cliHandle && m_cli.IsLoaded())
+    PolarityLog::Infof("Native", "Close begin ownedLock=%d opened=%d",
+        m_rlmLock.Owned() ? 1 : 0, m_opened ? 1 : 0);
+    // Always tear down Cli + release station lock, even if Cli Close throws/fails.
+    try
     {
-        if (m_cli.Close)
-            m_cli.Close(m_cliHandle);
-        if (m_cli.Destroy)
-            m_cli.Destroy(m_cliHandle);
+        if (m_cliHandle && m_cli.IsLoaded())
+        {
+            if (m_cli.Close)
+            {
+                const int closeRc = m_cli.Close(m_cliHandle);
+                if (closeRc != SP_OK)
+                    PolarityLog::Warnf("Native", "SP_Cli_Close rc=%d (continuing teardown)", closeRc);
+            }
+            if (m_cli.Destroy)
+                m_cli.Destroy(m_cliHandle);
+            m_cliHandle = NULL;
+        }
+    }
+    catch (...)
+    {
+        PolarityLog::Errorf("Native", "Close: exception during Cli teardown");
         m_cliHandle = NULL;
     }
-    m_cli.Unload();
+
+    try
+    {
+        m_cli.Unload();
+    }
+    catch (...)
+    {
+        PolarityLog::Errorf("Native", "Close: exception during Cli Unload");
+    }
+
     m_rlmLock.Release();
     m_opened = false;
     m_fibers.clear();
     m_diagnosticPaths.clear();
     ZeroSummary(&m_summary);
+    PolarityLog::Infof("Native", "Close complete (lock released)");
     return SP_OK;
 }
 
@@ -210,6 +335,8 @@ SP_STATUS CPolaritySession::RunMapping()
     if (!m_opened || !m_cliHandle || !m_cli.RunMapping)
         return SP_E_INVALID_STATE;
 
+    PolarityLog::Infof("Native", "RunMapping start expectedCount=%u",
+        static_cast<unsigned>(m_expectedMap.size()));
     const int rc = m_cli.RunMapping(
         m_cliHandle,
         m_expectedMap.empty() ? NULL : &m_expectedMap[0],
@@ -219,6 +346,8 @@ SP_STATUS CPolaritySession::RunMapping()
         PullCliError();
         if (m_lastError.empty())
             SetError("SP_Cli_RunMapping failed");
+        PolarityLog::Errorf("Native", "RunMapping failed rc=%d err=%s",
+            rc, m_lastError.c_str());
         return static_cast<SP_STATUS>(rc);
     }
 
@@ -268,11 +397,17 @@ SP_STATUS CPolaritySession::RunMapping()
     }
 
     SetError("");
+    PolarityLog::Infof("Native",
+        "RunMapping OK pass=%d fibers=%u ok=%u fail=%u diag=%u elapsedMs=%llu",
+        m_summary.overallPass, m_summary.fiberCount, m_summary.passCount,
+        m_summary.failCount, m_summary.diagnosticImageCount,
+        static_cast<unsigned long long>(m_summary.elapsedMs));
     return SP_OK;
 }
 
 SP_STATUS CPolaritySession::Cancel()
 {
+    PolarityLog::Warnf("Native", "Cancel requested");
     if (!m_cliHandle || !m_cli.Cancel)
         return SP_OK;
     return static_cast<SP_STATUS>(m_cli.Cancel(m_cliHandle));
