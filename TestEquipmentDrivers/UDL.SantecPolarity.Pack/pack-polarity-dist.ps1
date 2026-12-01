@@ -213,7 +213,8 @@ function Invoke-PackOnePlatform {
 
     foreach ($docName in @(
         "UDL.SantecPolarity-API.md",
-        "UDL.SantecPolarity-SDK交付说明.md"
+        "UDL.SantecPolarity-SDK交付说明.md",
+        "UDL.SantecPolarity-周一上机清单.md"
     )) {
         $docSrc = Join-Path $RepoRoot "docs\$docName"
         if (Test-Path $docSrc) { Copy-Item -Force $docSrc $DocsDir }

@@ -40,6 +40,9 @@ Host **只**加载本 DLL；`UDL.SantecPolarity.Cli.dll`、`Santec.Hardware.dll`
 
 可随时 `SP_Cancel` 请求取消进行中的 Mapping；失败用 `SP_GetLastErrorUtf8`。
 
+过程日志：`SP_SetLogCallback`（level/source/message）；同时追加写入  
+`%TEMP%\UDL.SantecPolarity\session.log`。路径可用 `SP_GetSessionLogPathUtf8` 查询。
+
 ## 同进程集成约定
 
 - Host 进程会加载 CLR（因 Cli 为 C++/CLI）；业务工程本身可为纯 Native/MFC。
@@ -74,8 +77,10 @@ Host **只**加载本 DLL；`UDL.SantecPolarity.Cli.dll`、`Santec.Hardware.dll`
 | `stationIdUtf8` | 工位 ID，可空 |
 | `rlmSerialUtf8` | RLM 序列号，**建议必填** |
 | `rdspSerialUtf8` | RD-SP 序列号，可空 |
-| `profilePathUtf8` | profile 路径，可空 |
-| `connectTimeoutMs` / `operationTimeoutMs` / `mappingTimeoutMs` | 超时（ms） |
+| `profilePathUtf8` | `straight` / `reverse` / CSV 期望映射文件路径；可空=直通 |
+| `connectTimeoutMs` / `operationTimeoutMs` / `mappingTimeoutMs` | 超时（ms；部分尚未强制执行） |
+| `rlmAddressUtf8` | RLM **IPv4**；空=USB 发现，非空=`TryDetectIPDeviceAsync` |
+| `fiberCount` | `12` 或 `24`；`0`=12 |
 
 ### SP_HARDWARE_SNAPSHOT
 
@@ -93,7 +98,8 @@ Fiber：输入纤、开关通道、期望/实测输出、是否有光、`SP_FIBE
 `SP_Create` / `SP_Destroy` / `SP_Open` / `SP_Close` /  
 `SP_GetHardwareSnapshot` / `SP_RunMapping` / `SP_Cancel` /  
 `SP_GetSummary` / `SP_GetFiberResultCount` / `SP_GetFiberResults` /  
-`SP_GetDiagnosticPathUtf8` / `SP_GetLastErrorUtf8`
+`SP_GetDiagnosticPathUtf8` / `SP_GetLastErrorUtf8` /  
+`SP_SetLogCallback` / `SP_GetSessionLogPathUtf8`
 
 动态加载示例：`TestEquipmentDrivers/PolarityTestApp/SantecPolarityDllLoader.h`。
 
@@ -110,4 +116,5 @@ powershell -ExecutionPolicy Bypass -File .\pack-polarity-dist.ps1
 
 | 日期 | 说明 |
 |---|---|
+| 2026-11-30 | 增加 `SP_SetLogCallback` / `SP_GetSessionLogPathUtf8`；Cli 过程日志落盘 session.log |
 | 2026-11-25 | 对齐 Gate B 同进程 Cli 实现；去掉过时骨架/门禁表述；链到 SDK 交付说明 |

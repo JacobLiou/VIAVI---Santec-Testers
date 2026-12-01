@@ -60,10 +60,13 @@ typedef struct SP_OPEN_OPTIONS
     const char* stationIdUtf8;
     const char* rlmSerialUtf8;
     const char* rdspSerialUtf8;
-    const char* profilePathUtf8;
+    const char* profilePathUtf8;   // "reverse" | path to CSV expected map | NULL => 1..N straight
     uint32_t connectTimeoutMs;
     uint32_t operationTimeoutMs;
     uint32_t mappingTimeoutMs;
+    // --- v2 fields (include in structSize); ignored if structSize stops before them ---
+    const char* rlmAddressUtf8;    // RLM IPv4 for Ethernet; NULL/empty => USB discovery
+    uint32_t fiberCount;           // 12 or 24; 0 => 12
 } SP_OPEN_OPTIONS;
 
 typedef struct SP_HARDWARE_SNAPSHOT

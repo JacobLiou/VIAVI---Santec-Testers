@@ -41,7 +41,7 @@
 
 ## 打包信息
 
-- 生成时间: 2026-11-25 15:40:45
+- 生成时间: 2026-11-27 10:24:45
 - Configuration: Release
 - Platform: Win32 (x86)
 - Santec.Hardware: 2.3.1.0（钉死）

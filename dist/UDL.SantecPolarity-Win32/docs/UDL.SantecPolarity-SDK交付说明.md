@@ -49,7 +49,7 @@
 |---|---|---|
 | 1 | DLL 路径 `UDL.SantecPolarity.dll` → **Load** | Status: DLL Loaded |
 | 2 | **Create** | `SP_Create` OK |
-| 3 | 填 **Station**（可选）、**RLM SN**（建议填真机序列号）、RDSP SN / Profile（可空）→ **Open** | `SP_Open` OK；失败看 Log / `SP_GetLastErrorUtf8` |
+| 3 | 填 **Station**（可选）、**RLM SN**（建议）、**RLM IP 留空（USB）**、Fibers=**24** → **Open** | `SP_Open` OK；失败看 UI Log / `session.log` / LastError |
 | 4 | **Snapshot** | 能看到 RLM / OSX / RDSP 部件号、串号、通道数等 |
 | 5 | **Run Mapping** | 返回 `SP_OK` 或**明确**设备类错误（不是缺 DLL / 类型初始化失败） |
 | 6 | **Get Results** | 纤芯表有行；Summary 有 pass/fail/elapsed |
@@ -285,3 +285,4 @@ PolarityTestApp 已自带同内容的 `PolarityTestApp.exe.config`，可作对�
 |---|---|
 | 2026-11-25 | 初版：真机调试清单 + 二进制/依赖交付 + 同事集成要点；含 x64/Win32 与 PolarityTestApp |
 | 2026-11-27 | 新增 §3.3 依赖分层（zip 随包 DLL vs 工位安装：.NET 4.8 / VC++ / TIS 相机运行时 / VISA） |
+| 2026-11-27 | 上机前补齐：网口 IP 发现、fiber 12/24、straight/reverse/CSV 期望、诊断图落盘、TestApp 后台 Mapping+Cancel；见 [UDL.SantecPolarity-周一上机清单.md](UDL.SantecPolarity-周一上机清单.md) |
