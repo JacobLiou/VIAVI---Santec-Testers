@@ -389,7 +389,8 @@ BOOL WINAPI DriverTakeMeasurement(HANDLE hDriver);
 
 **返回值**: `TRUE` 成功，`FALSE` 失败。
 
-> 阻塞调用。完成后通过 `DriverGetResults` 获取结果。
+> 阻塞调用。完成后通过 `DriverGetResults` 获取结果。  
+> 路由失败或 IL/RL 读数异常时返回 `FALSE`，置 `DriverGetLastFailedChannel`，清空本次结果并关激光——**不会**把默认 `0 dB` 当成成功读数。
 
 #### DriverGetResults
 
@@ -781,3 +782,4 @@ DriverDisconnect → DestroyDriver
 5. **探测器选择**: 工位优先 `DriverBindRemoteDetector`；手工时 `DriverSetDetector(2)` 等。勿默认死绑 DET1 当 Remote Head 存在时。
 6. **RLA/RLB 含义**: RLA 为位置A（近端）连接器的回波损耗，RLB 为位置B（远端）连接器的回波损耗，RLTotal 为整段光纤的总回波损耗。
 7. **光学参考失败**: `DriverTakeReferenceOnRoutes` 失败时用 `DriverGetLastFailedChannel` 取纤芯/通道号（Host 可提示「光缆Reference失败。光纤：Na/b」）。
+8. **测量读数失败**: `DriverTakeMeasurement` 在 IL/RL 读失败或 SW 路由失败时返回 `FALSE`；用 `DriverGetLastFailedChannel` 定位通道；勿在 `FALSE` 后仍把 `GetResults` 当有效 DUT 数据。

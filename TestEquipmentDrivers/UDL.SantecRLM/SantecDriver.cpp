@@ -1285,6 +1285,16 @@ bool CSantecDriver::TakeMeasurement()
     m_lastResults.clear();
     m_lastFailedChannel = 0;
 
+    auto failMeasurement = [this](int channel, const char* reason) -> bool
+    {
+        m_lastFailedChannel = channel;
+        m_lastResults.clear();
+        try { DisableLaser(); }
+        catch (...) {}
+        m_logger.Error("TakeMeasurement failed on CH%d: %s", channel, reason ? reason : "");
+        return false;
+    };
+
     try
     {
         for (size_t ci = 0; ci < m_channels.size(); ++ci)
@@ -1301,9 +1311,7 @@ bool CSantecDriver::TakeMeasurement()
                 }
                 catch (const std::exception& e)
                 {
-                    m_logger.Error("Route select failed on CH%d: %s", channel, e.what());
-                    m_lastFailedChannel = channel;
-                    return false;
+                    return failMeasurement(channel, e.what());
                 }
             }
 
@@ -1322,7 +1330,8 @@ bool CSantecDriver::TakeMeasurement()
                 }
                 catch (const std::exception& e)
                 {
-                    m_logger.Warning("IL read failed: %s", e.what());
+                    // Never commit default 0 dB as a successful IL reading.
+                    return failMeasurement(channel, e.what());
                 }
 
                 if (m_model == MODEL_RL1 || m_model == MODEL_RLM_100 ||
@@ -1339,9 +1348,18 @@ bool CSantecDriver::TakeMeasurement()
                     }
                     catch (const std::exception& e)
                     {
-                        m_logger.Warning("RL read failed: %s", e.what());
+                        // First contact: RL unsupported → treat as IL-only model.
+                        // Known RL instruments: fail hard (do not report 0 dB RL as OK).
                         if (m_model == MODEL_UNKNOWN)
+                        {
+                            m_logger.Warning("RL read failed on unknown model; assuming ILM: %s",
+                                e.what());
                             m_model = MODEL_ILM_100;
+                        }
+                        else
+                        {
+                            return failMeasurement(channel, e.what());
+                        }
                     }
                 }
 
@@ -1369,8 +1387,8 @@ bool CSantecDriver::TakeMeasurement()
     }
     catch (const std::exception& e)
     {
-        m_logger.Error("TakeMeasurement exception: %s", e.what());
-        return false;
+        const int ch = !m_channels.empty() ? m_channels[0] : 0;
+        return failMeasurement(ch, e.what());
     }
 }
 
