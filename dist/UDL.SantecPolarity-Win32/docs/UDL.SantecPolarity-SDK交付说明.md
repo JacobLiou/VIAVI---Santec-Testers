@@ -7,7 +7,15 @@
 | **驱动开发（你）** | 功能已合入后的**真机调试清单**，以及向同事交包前的自检 |
 | **集成软件（同事）** | 拿到 zip / 源码后如何部署、如何 `LoadLibrary`、有哪些硬约束 |
 
-接口细节（结构体、状态码、导出函数）见同目录 [UDL.SantecPolarity-API.md](UDL.SantecPolarity-API.md)。  
+接口细节见同目录：
+
+| 文档 | 内容 |
+|---|---|
+| [UDL.SantecPolarity-API.md](UDL.SantecPolarity-API.md) | 极性 `SP_*` ABI（**封存**） |
+| [UDL.SantecRLM-API.md](UDL.SantecRLM-API.md) | RLM `Driver*` ABI（**封存**） |
+| [UDL.SantecPolarity-ILRL编排说明.md](UDL.SantecPolarity-ILRL编排说明.md) | Host 串行参考→极性→EndA/B |
+| [PolarityTestApp-基础使用说明书.md](PolarityTestApp-基础使用说明书.md) | 联调壳操作步骤 |
+
 可直接交付的二进制包由 `TestEquipmentDrivers/UDL.SantecPolarity.Pack/pack-polarity-dist.ps1` 生成。
 
 ---
@@ -43,20 +51,19 @@
 
 ### 2.2 用 PolarityTestApp 冒烟
 
+完整操作见 [PolarityTestApp-基础使用说明书](PolarityTestApp-基础使用说明书.md)。  
 在 `bin` 目录启动 `PolarityTestApp.exe`（工作目录必须是 `bin`，否则依赖 DLL 找不到）。
 
 | 步骤 | 操作 | 期望 |
 |---|---|---|
-| 1 | DLL 路径 `UDL.SantecPolarity.dll` → **Load** | Status: DLL Loaded |
-| 2 | **Create** | `SP_Create` OK |
-| 3 | 填 **Station**（可选）、**RLM SN**（建议）、**RLM IP 留空（USB）**、Fibers=**24** → **Open** | `SP_Open` OK；失败看 UI Log / `session.log` / LastError |
-| 4 | **Snapshot** | 能看到 RLM / OSX / RDSP 部件号、串号、通道数等 |
-| 5 | **Run Mapping** | 返回 `SP_OK` 或**明确**设备类错误（不是缺 DLL / 类型初始化失败） |
-| 6 | **Get Results** | 纤芯表有行；Summary 有 pass/fail/elapsed |
-| 7 | **Close** → **Destroy** → **Unload** | 无崩溃；RLM 锁已释放（可再 Open 或让 RLM 驱动连接） |
+| 1 | 加载极性 DLL + RLM DLL | 两侧加载成功 |
+| 2 | 填 **RLM SN**（建议）、芯数=**24**、期望极性 | — |
+| 3 | **参考** | 光学归零成功；失败看通道号 |
+| 4 | **极性测试** 或 **打开极性→设备信息→极性测试** | Mapping 表有行；结束释锁 |
+| 5 | **End A** → 翻面 → **End B**（或试 **极性→End A**） | IL/RL 表有读数 |
+| 6 | **关闭极性** / 卸载 | 无崩溃；可再 Open 或 RLM 再连 |
 
-说明：TestApp 里 **Run Mapping 会卡住 UI**，调试可接受；同事的产线 Host **必须**把 `SP_RunMapping` 放到工作线程。
-
+说明：产线 Host **必须**把 `SP_RunMapping` / 阻塞测量放到工作线程（TestApp 已对 Mapping / 一键 / RLM 作业使用后台线程）。
 ### 2.3 真机调试常见失败对照
 
 | 现象 | 优先排查 |

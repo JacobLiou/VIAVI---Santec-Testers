@@ -1,6 +1,8 @@
 # 极性 + IL/RL 驱动编排说明（Host 可抄）
 
-> TestApp 只是验证工具。业务上层应直接按本契约调用两个 DLL。
+> **驱动 ABI 已封存（2026-12-01）。**  
+> API：[极性](UDL.SantecPolarity-API.md) · [RLM](UDL.SantecRLM-API.md) · [TestApp 说明书](PolarityTestApp-基础使用说明书.md)  
+> TestApp 只是验证工具。业务上层应直接按本契约调用两个 DLL。  
 > TestApp「极性→End A」= Host 串行示范（`SP_RunMapping` → `SP_Close` → `TakeMeasurement`），非驱动胖 API。
 
 ## 角色
@@ -53,6 +55,7 @@ DriverDisconnect → DestroyDriver
 
 ## 验收（驱动层）
 
-- x64 Debug：`UDL.SantecRLM` / `UDL.SantecPolarity.Cli` / `UDL.SantecPolarity` 均已编译通过（2026-12-01）。
-- ABI：`DriverTakeReferenceOnRoutes`、`DriverSetChannelRouteMode(1,1)`、`DriverBindRemoteDetector` 已导出。
+- x64 / Win32 Release：`UDL.SantecRLM` / `UDL.SantecPolarity.Cli` / `UDL.SantecPolarity` / `PolarityTestApp` 已按封存基线编译。
+- ABI：`DriverTakeReferenceOnRoutes`、`DriverSetChannelRouteMode(1,1)`、`DriverBindRemoteDetector`、`DriverGetLastFailedChannel` 已导出。
 - `SP_Close` 失败路径仍释放锁；Cli 优选 `IsRDSP` 探测器填入 `remoteDetectorIndex`。
+- `DriverTakeMeasurement` 读数失败硬失败（不返回假 0 dB）；参考逐纤 `REF:RL`。

@@ -227,12 +227,14 @@ function Invoke-PackOnePlatform {
     Copy-Item -Force (Join-Path $BinDir "Host.exe.config.sample") (Join-Path $BinDir "PolarityTestApp.exe.config")
 
     foreach ($docName in @(
+        "UDL.Santec-极性ILRL驱动封存索引.md",
         "UDL.SantecPolarity-API.md",
+        "UDL.SantecRLM-API.md",
+        "UDL.SantecPolarity-ILRL编排说明.md",
+        "PolarityTestApp-基础使用说明书.md",
         "UDL.SantecPolarity-SDK交付说明.md",
         "UDL.SantecPolarity-周一上机清单.md",
-        "UDL.SantecPolarity-ILRL编排说明.md",
-        "UDL.SantecPolarity-现场工位分析.md",
-        "UDL.SantecRLM-API.md"
+        "UDL.SantecPolarity-现场工位分析.md"
     )) {
         $docSrc = Join-Path $RepoRoot "docs\$docName"
         if (Test-Path $docSrc) { Copy-Item -Force $docSrc $DocsDir }

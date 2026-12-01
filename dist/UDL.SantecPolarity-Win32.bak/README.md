@@ -43,7 +43,7 @@
 
 ## 打包信息
 
-- 生成时间: 2026-12-01 11:00:09
+- 生成时间: 2026-12-01 11:03:09
 - Configuration: Release
 - Platform: Win32 (x86)
 - Santec.Hardware: 2.3.1.0（极性 Cli 钉死）

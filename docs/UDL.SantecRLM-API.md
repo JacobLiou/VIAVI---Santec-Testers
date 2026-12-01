@@ -1,19 +1,25 @@
-# UDL.SantecRLM 驱动接口文档
+# UDL.SantecRLM 驱动接口文档（封存）
+
+> **状态：工位相关 ABI 已固化（2026-12-01）**  
+> 与极性交错见 [ILRL编排说明](UDL.SantecPolarity-ILRL编排说明.md)。  
+> 联调工具见 [PolarityTestApp-基础使用说明书](PolarityTestApp-基础使用说明书.md)。  
+> 头文件：`DriverTypes.h` / `DriverExports.h`。
 
 ## 概述
 
 | 属性 | 值 |
 |---|---|
 | DLL 名称 | `UDL.SantecRLM.dll` |
-| 用途 | Santec RL1 回波损耗计驱动 |
-| 目标设备 | Santec RL1 系列回波损耗测量仪 |
-| 通信方式 | TCP/IP（默认）、GPIB、USB (VISA) |
-| 默认端口 | 由设备配置决定 |
+| 用途 | Santec RL1 / RLM-100 回波损耗计驱动 |
+| 目标设备 | Santec RL1 系列（现场工位：RLM-100 + OSX SW1 + RD-SP Remote Head） |
+| 通信方式 | TCP/IP、GPIB、USB (VISA)；**本工位默认 USB** |
 | 函数前缀 | `Driver` / `Create` / `Destroy`（无下划线分隔） |
 | 调用约定 | `__stdcall` (WINAPI) |
 | 加载方式 | `LoadLibrary` + `GetProcAddress` 动态加载 |
 
 RLM 驱动用于控制 Santec RL1 回波损耗计，支持插入损耗（IL）、回波损耗（RL）、连接器级回波损耗（RLA/RLB）、总回波损耗（RLTotal）以及 DUT 长度测量。支持双探测器、外部光开关集成控制。
+
+`DriverConnect` 成功占锁 `Global\UDL_SANTEC_RLM100_<serial>`（命名 **semaphore**，非递归）；`DriverDisconnect` 释锁。与 `UDL.SantecPolarity` 互斥。
 
 ---
 
@@ -783,3 +789,13 @@ DriverDisconnect → DestroyDriver
 6. **RLA/RLB 含义**: RLA 为位置A（近端）连接器的回波损耗，RLB 为位置B（远端）连接器的回波损耗，RLTotal 为整段光纤的总回波损耗。
 7. **光学参考失败**: `DriverTakeReferenceOnRoutes` 失败时用 `DriverGetLastFailedChannel` 取纤芯/通道号（Host 可提示「光缆Reference失败。光纤：Na/b」）。
 8. **测量读数失败**: `DriverTakeMeasurement` 在 IL/RL 读失败或 SW 路由失败时返回 `FALSE`；用 `DriverGetLastFailedChannel` 定位通道；勿在 `FALSE` 后仍把 `GetResults` 当有效 DUT 数据。
+9. **锁与极性**: 极性 `SP_Open` 期间禁止本驱动再 Connect 同 SN；先 `SP_Close` 再 Connect，先 Disconnect 再 `SP_Open`。
+10. **产品 SN**: 本驱动不采集 DUT 条码；追溯字段由 Host / MES 负责。
+
+## 修订记录
+
+| 日期 | 说明 |
+|---|---|
+| 2026-12-01 | **工位 ABI 封存**：标注 semaphore 锁；`TakeMeasurement` 失败硬失败；`TakeReferenceOnRoutes` 逐纤 `REF:RL`；链 TestApp 说明书 |
+| 2026-12-01 | 工位契约：`BindRemoteDetector` / `SetChannelRouteMode` / `TakeReferenceOnRoutes` / `GetLastFailedChannel` |
+| 此前 | 基线 Create/Connect/参考/测量/开关/VISA 导出 |
