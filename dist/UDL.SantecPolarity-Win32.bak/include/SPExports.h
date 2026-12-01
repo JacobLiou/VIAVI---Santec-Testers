@@ -32,3 +32,7 @@ SP_C_API SP_STATUS SP_CALL SP_GetLastErrorUtf8(
     SP_HANDLE handle, char* buffer,
     uint32_t capacity, uint32_t* required);
 SP_C_API SP_STATUS SP_CALL SP_Close(SP_HANDLE handle);
+
+SP_C_API void SP_CALL SP_SetLogCallback(SP_LogCallback callback);
+SP_C_API SP_STATUS SP_CALL SP_GetSessionLogPathUtf8(
+    char* buffer, uint32_t capacity, uint32_t* required);

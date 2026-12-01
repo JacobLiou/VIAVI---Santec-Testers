@@ -184,9 +184,28 @@ DRIVER_C_API BOOL WINAPI DriverSendCommand(HANDLE hDriver, const char* command,
     if (!hDriver || !command) return FALSE;
     try
     {
+        // Prefer Santec adapter path (USB/VISA/TCP). Base socket SendCommand breaks VISA sessions.
+        CSantecDriver* santec = dynamic_cast<CSantecDriver*>(ToDriver(hDriver));
+        if (santec)
+        {
+            const char* q = strchr(command, '?');
+            if (q)
+            {
+                std::string resp = santec->ScpiQuery(command);
+                if (response && responseSize > 0)
+                    strncpy_s(response, responseSize, resp.c_str(), _TRUNCATE);
+            }
+            else
+            {
+                santec->ScpiWrite(command);
+                if (response && responseSize > 0)
+                    response[0] = '\0';
+            }
+            return TRUE;
+        }
+
         CBaseEquipmentDriver* base = ToBaseDriver(hDriver);
         if (!base) return FALSE;
-
         std::string resp = base->SendCommand(command);
         if (response && responseSize > 0)
             strncpy_s(response, responseSize, resp.c_str(), _TRUNCATE);

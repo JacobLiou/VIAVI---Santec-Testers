@@ -38,7 +38,9 @@ const int kSP_E_INVALID_STATE = -2;
 const int kSP_E_RDSP_NOT_FOUND = -10;
 const int kSP_E_RLM_NOT_FOUND = -11;
 const int kSP_E_HARDWARE_NOT_SUPPORTED = -17;
+const int kSP_E_TIMEOUT = -20;
 const int kSP_E_CANCELLED = -21;
+const int kSP_E_COMMUNICATION = -22;
 const int kSP_E_MAPPING_FAILED = -31;
 const int kSP_E_INTERNAL = -100;
 const int kSP_FIBER_PASS = 0;
@@ -70,6 +72,9 @@ PolarityCliSession::PolarityCliSession()
     : m_opened(false)
     , m_cancel(false)
     , m_fiberCount(12)
+    , m_connectTimeoutMs(0)
+    , m_mappingTimeoutMs(0)
+    , m_waitTimeoutMs(0)
 {
     std::memset(&m_snapshot, 0, sizeof(m_snapshot));
     m_snapshot.structSize = sizeof(m_snapshot);
@@ -118,12 +123,45 @@ int PolarityCliSession::CopyToUtf8(String^ src, char* buffer, uint32_t capacity,
     const uint32_t need = static_cast<uint32_t>(s.size() + 1);
     if (required)
         *required = need;
+    // Size query: allow NULL/0 buffer when required is provided.
     if (!buffer || capacity == 0)
-        return kSP_E_INVALID_ARGUMENT;
+        return required ? kSP_OK : kSP_E_INVALID_ARGUMENT;
     if (capacity < need)
         return kSP_E_INVALID_ARGUMENT;
     std::memcpy(buffer, s.c_str(), need);
     return kSP_OK;
+}
+
+void PolarityCliSession::SetWaitTimeoutMs(uint32_t timeoutMs)
+{
+    m_waitTimeoutMs = timeoutMs;
+}
+
+int PolarityCliSession::MapExceptionToStatus(Exception^ ex)
+{
+    if (ex == nullptr)
+        return kSP_E_INTERNAL;
+    if (dynamic_cast<TimeoutException^>(ex) != nullptr)
+        return kSP_E_TIMEOUT;
+    if (dynamic_cast<IOException^>(ex) != nullptr ||
+        dynamic_cast<System::Net::Sockets::SocketException^>(ex) != nullptr)
+        return kSP_E_COMMUNICATION;
+
+    String^ msg = ex->ToString();
+    if (msg != nullptr)
+    {
+        String^ lower = msg->ToLowerInvariant();
+        if (lower->Contains("timeout") || lower->Contains("timed out"))
+            return kSP_E_TIMEOUT;
+        if (lower->Contains("visa") || lower->Contains("socket") ||
+            lower->Contains("communication") || lower->Contains("i/o") ||
+            lower->Contains("ioexception") || lower->Contains("not connected"))
+            return kSP_E_COMMUNICATION;
+        if (lower->Contains("hardware") || lower->Contains("requirement") ||
+            lower->Contains("not supported") || lower->Contains("badimage"))
+            return kSP_E_HARDWARE_NOT_SUPPORTED;
+    }
+    return kSP_E_HARDWARE_NOT_SUPPORTED;
 }
 
 void PolarityCliSession::CleanupHardware()
@@ -160,6 +198,9 @@ DeviceDetector^ PolarityCliSession::SelectRemoteDetector(String^ preferredRdspSe
         m_rlm->Detectors->Count <= 0)
         return nullptr;
 
+    const bool wantPreferred =
+        preferredRdspSerial != nullptr && preferredRdspSerial->Length > 0;
+
     DeviceDetector^ fallback = m_rlm->Detectors[0];
     DeviceDetector^ rdspPick = nullptr;
 
@@ -172,13 +213,19 @@ DeviceDetector^ PolarityCliSession::SelectRemoteDetector(String^ preferredRdspSe
         LogInfo(String::Format("Detector[{0}] Index={1} IsRDSP={2} info={3}",
             i, d->Index, d->IsRDSP, info != nullptr ? info : "(null)"));
 
-        if (preferredRdspSerial != nullptr && preferredRdspSerial->Length > 0 &&
-            info != nullptr &&
+        if (wantPreferred && info != nullptr &&
             info->IndexOf(preferredRdspSerial, StringComparison::OrdinalIgnoreCase) >= 0)
             return d;
 
         if (d->IsRDSP && rdspPick == nullptr)
             rdspPick = d;
+    }
+
+    // Preferred serial supplied but none matched — do not silently bind another head.
+    if (wantPreferred)
+    {
+        LogError("Preferred RD-SP/detector serial not found: " + preferredRdspSerial);
+        return nullptr;
     }
 
     if (rdspPick != nullptr)
@@ -205,6 +252,9 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
 
     String^ wantRlm = FromUtf8(params->rlmSerialUtf8);
     String^ rlmAddress = FromUtf8(params->rlmAddressUtf8);
+    m_connectTimeoutMs = params->connectTimeoutMs;
+    m_mappingTimeoutMs = params->mappingTimeoutMs;
+    SetWaitTimeoutMs(m_connectTimeoutMs);
     m_diagDir.clear();
     if (params->diagDirUtf8 && params->diagDirUtf8[0])
     {
@@ -341,6 +391,13 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
         CopyNarrow(m_snapshot.rdspSerial, sizeof(m_snapshot.rdspSerial),
             wantRdsp != nullptr ? wantRdsp : "");
         DeviceDetector^ detector = SelectRemoteDetector(wantRdsp);
+        if (wantRdsp != nullptr && wantRdsp->Length > 0 && detector == nullptr)
+        {
+            SetError("Preferred RD-SP/detector serial not found: " + wantRdsp);
+            LogError(gcnew String(m_lastError.c_str()));
+            CleanupHardware();
+            return kSP_E_HARDWARE_NOT_SUPPORTED;
+        }
         m_snapshot.isRdsp = (detector != nullptr && detector->IsRDSP) ? 1 : 0;
         m_snapshot.remoteDetectorIndex = (detector != nullptr) ? detector->Index : -1;
         if (detector != nullptr)
@@ -371,7 +428,7 @@ int PolarityCliSession::Open(const SP_CLI_OPEN_PARAMS* params)
         SetError(ex->ToString());
         LogError(ex->ToString());
         CleanupHardware();
-        return kSP_E_HARDWARE_NOT_SUPPORTED;
+        return MapExceptionToStatus(ex);
     }
 }
 
@@ -471,6 +528,7 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
         detectedFlags->Add(false);
 
     Stopwatch^ sw = Stopwatch::StartNew();
+    SetWaitTimeoutMs(m_mappingTimeoutMs);
     try
     {
         LogInfo(String::Format("Mapping begin fibers={0}", fiberCount));
@@ -588,6 +646,7 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
     catch (Exception^ ex)
     {
         LogError(ex->ToString());
+        SetWaitTimeoutMs(0); // best-effort cleanup without timeout trap
         try { WaitTask(m_rlm->TurnOffLaserAsync()); } catch (...) {}
         try
         {
@@ -598,7 +657,11 @@ int PolarityCliSession::RunMapping(const int32_t* expectedMap, uint32_t expected
         SetError(ex->ToString());
         sw->Stop();
         m_summary.elapsedMs = static_cast<uint64_t>(sw->ElapsedMilliseconds);
-        return kSP_E_INTERNAL;
+        m_fibers.clear();
+        std::memset(&m_summary, 0, sizeof(m_summary));
+        m_summary.structSize = sizeof(m_summary);
+        m_summary.elapsedMs = static_cast<uint64_t>(sw->ElapsedMilliseconds);
+        return MapExceptionToStatus(ex);
     }
 }
 

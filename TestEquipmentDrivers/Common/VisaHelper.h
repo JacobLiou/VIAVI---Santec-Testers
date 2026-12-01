@@ -210,7 +210,25 @@ public:
         return results;
     }
 
-    // 获取 VISA 错误描述
+    // Convert system/ACP narrow text (e.g. viStatusDesc on Chinese Windows) to UTF-8.
+    static std::string AcpToUtf8(const char* acp)
+    {
+        if (!acp || !acp[0])
+            return std::string();
+        const int wlen = MultiByteToWideChar(CP_ACP, 0, acp, -1, NULL, 0);
+        if (wlen <= 1)
+            return std::string(acp);
+        std::wstring w(static_cast<size_t>(wlen - 1), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, acp, -1, &w[0], wlen);
+        const int u8len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, NULL, 0, NULL, NULL);
+        if (u8len <= 1)
+            return std::string(acp);
+        std::string u8(static_cast<size_t>(u8len - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &u8[0], u8len, NULL, NULL);
+        return u8;
+    }
+
+    // 获取 VISA 错误描述（返回 UTF-8，便于与 /utf-8 编译的驱动日志拼接）
     std::string GetStatusDescription(ViSession vi, ViStatus status)
     {
         if (!pfnStatusDesc)
@@ -219,7 +237,7 @@ public:
         ViChar desc[256];
         memset(desc, 0, sizeof(desc));
         pfnStatusDesc(vi, status, desc);
-        return std::string(desc);
+        return AcpToUtf8(desc);
     }
 
 private:

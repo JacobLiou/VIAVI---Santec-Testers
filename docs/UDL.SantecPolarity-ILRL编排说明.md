@@ -9,7 +9,7 @@
 | `UDL.SantecPolarity` | USB 极性 Mapping（`SP_*`） |
 | `UDL.SantecRLM` | 光学参考 + IL/RL（SW1 路由） |
 
-互斥锁：`Global\UDL_SANTEC_RLM100_<serial>`（`SP_Open` / `DriverConnect` 占；`SP_Close` / `DriverDisconnect` 释）。
+互斥锁：`Global\UDL_SANTEC_RLM100_<serial>`（命名 **semaphore**，非递归：同线程 `SP_Open` 未 `Close` 再 `DriverConnect` 也会失败）。`SP_Open` / `DriverConnect` 占；`SP_Close` / `DriverDisconnect` 释。极性 Open 成功后会按设备 SN 换锁对齐。
 
 ## 最小序列
 
@@ -43,9 +43,12 @@ DriverDisconnect → DestroyDriver
 
 | 现象 | 处理 |
 |---|---|
-| `SP_E_DEVICE_BUSY` / RLM Connect 失败写锁忙 | 另一侧未 Close/Disconnect；关厂商软件 |
-| 参考失败通道 > 0 | 检查该纤芯跳线/端面；重试参考 |
-| Mapping 相机失败 | 释放 Imaging Source；确认 RD-SP USB |
+| `SP_E_DEVICE_BUSY` / RLM Connect 失败写锁忙 | 另一侧未 Close/Disconnect；关厂商软件；勿同线程重叠 Open/Connect |
+| `SP_E_PROFILE_MISMATCH` | 检查期望 map 文件与 fiberCount |
+| `SP_RunMapping` 失败后 `GetSummary` | 缓存已清空；必须以返回码为准，勿用旧结果 |
+| Bind/Open 指定探测器 serial 失败 | INFO 未命中该串；改传正确 serial 或传空自动选 |
+| 参考/测量失败通道 > 0 | `DriverGetLastFailedChannel`；检查该纤芯跳线/端面 |
+| Mapping 相机失败 | 释放 Imaging Source；确认 RD-SP USB；看 `SP_GetLastErrorUtf8` 全文 |
 
 ## 验收（驱动层）
 

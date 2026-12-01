@@ -134,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File .\pack-polarity-dist.ps1
 |---|---|---|
 | 驱动与桥 | `UDL.SantecPolarity.dll`、`UDL.SantecPolarity.Cli.dll` | 唯一需要 `LoadLibrary` 的是前者 |
 | 官方托管库 | `Santec.Hardware.dll`、`Santec.Core.dll` | **勿换成** Samples / 其它版本 |
-| 相机托管封装 | `TIS.Imaging.ICImagingControl35.dll` | The Imaging Source（影像源）的 .NET 封装；被 Hardware **间接**使用，约 3MB，见 `MANIFEST.txt` |
+| 相机托管封装 | `TIS.Imaging.ICImagingControl35.dll` | The Imaging Source 托管封装；**须为 3.5.7.4039（x86）**，与 Hardware 2.3.1 引用一致；约 3MB，见 `MANIFEST.txt`。Host 必须带 `.exe.config` 的 TIS bindingRedirect |
 | 图像与其它托管依赖 | `OpenCvSharp*.dll`、`OpenCvSharpExtern.dll`、`opencv_videoio_ffmpeg*.dll`、Zeroconf、Nito.*、`System.Text.Json` 等 | 与 Hardware 同目录；**整目录保留，勿拆散、勿私自升级** |
 | 配置样例 | `Host.exe.config.sample`（及 TestApp 的 `.exe.config`） | 含 TIS / Json 等 `bindingRedirect` |
 | 头文件与文档 | `include/`、`docs/` | 集成与联调 |

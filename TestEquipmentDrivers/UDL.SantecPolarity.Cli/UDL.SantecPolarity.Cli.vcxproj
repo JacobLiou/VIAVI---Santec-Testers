@@ -142,8 +142,12 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
-  <PropertyGroup>
-    <NativeOutDir>$(ProjectDir)..\UDL.SantecPolarity\$(Platform)\$(Configuration)\</NativeOutDir>
+  <!-- Match UDL.SantecPolarity default OutDir: Win32 → $(Configuration)\, x64 → x64\$(Configuration)\ -->
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
+    <NativeOutDir>$(ProjectDir)..\UDL.SantecPolarity\$(Configuration)\</NativeOutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <NativeOutDir>$(ProjectDir)..\UDL.SantecPolarity\x64\$(Configuration)\</NativeOutDir>
   </PropertyGroup>
   <Target Name="DeployCliBesideNative" AfterTargets="Build">
     <MakeDir Directories="$(NativeOutDir)" />
@@ -154,5 +158,14 @@
     <Copy Condition="'$(Platform)'=='x64'" SourceFiles="$(ProjectDir)libs\x64\Santec.Hardware.dll" DestinationFolder="$(NativeOutDir)" SkipUnchangedFiles="true" />
     <Copy Condition="'$(Platform)'=='Win32'" SourceFiles="$(ProjectDir)libs\x86\Santec.Hardware.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy Condition="'$(Platform)'=='Win32'" SourceFiles="$(ProjectDir)libs\x86\Santec.Hardware.dll" DestinationFolder="$(NativeOutDir)" SkipUnchangedFiles="true" />
+    <!-- Hardware refs TIS 3.5.7.4039 (x86). Must sit beside Cli/native for local Win32 debug. -->
+    <Copy Condition="Exists('$(ProjectDir)libs\common\TIS.Imaging.ICImagingControl35.dll')"
+          SourceFiles="$(ProjectDir)libs\common\TIS.Imaging.ICImagingControl35.dll"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+    <Copy Condition="Exists('$(ProjectDir)libs\common\TIS.Imaging.ICImagingControl35.dll')"
+          SourceFiles="$(ProjectDir)libs\common\TIS.Imaging.ICImagingControl35.dll"
+          DestinationFolder="$(NativeOutDir)"
+          SkipUnchangedFiles="true" />
   </Target>
 </Project>

@@ -109,7 +109,8 @@ DRIVER_C_API BOOL WINAPI DriverGetDetectorInfo(HANDLE hDriver, int detectorNum,
                                                char* buffer, int bufferSize);
 
 // 自动绑定 Remote Head / RD-SP（POW:NUM? + POW:DET#:INFO?）。
-// preferredSerialUtf8: 可选；NULL/空则按 INFO 中 Remote/RD-SP 启发式，否则选最高 index。
+// preferredSerialUtf8: NULL/空 → Remote/RD-SP 启发式，否则最高 index；
+// 非空则必须在 INFO 中命中，否则返回 FALSE（不静默绑错头）。
 DRIVER_C_API BOOL WINAPI DriverBindRemoteDetector(HANDLE hDriver,
                                                   const char* preferredSerialUtf8);
 

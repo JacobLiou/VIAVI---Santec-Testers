@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "SantecVisaAdapter.h"
 #include <stdexcept>
+#include <vector>
 
 using namespace VisaHelper;
 
@@ -35,8 +36,23 @@ bool CSantecVisaAdapter::Open(const std::string& address, int port, double timeo
 
     ViUInt32 openTimeout = static_cast<ViUInt32>(timeout * 1000);
 
+    // Empty address => enumerate USB INSTR resources (station default for RLM USB).
+    std::string resource = address;
+    if (resource.empty())
+    {
+        std::vector<std::string> found = m_visa.FindResources("USB?*INSTR");
+        if (found.empty())
+        {
+            m_visa.pfnClose(m_defaultRM);
+            m_defaultRM = VI_NULL;
+            throw std::runtime_error(
+                "未找到 USB VISA 资源 (USB?*INSTR)。请确认 NI-VISA 已装且 RLM USB 已连接。");
+        }
+        resource = found[0];
+    }
+
     status = m_visa.pfnOpen(m_defaultRM,
-                             const_cast<ViRsrc>(address.c_str()),
+                             const_cast<ViRsrc>(resource.c_str()),
                              VI_NO_LOCK,
                              openTimeout,
                              &m_session);
@@ -45,7 +61,7 @@ bool CSantecVisaAdapter::Open(const std::string& address, int port, double timeo
         std::string desc = m_visa.GetStatusDescription(m_defaultRM, status);
         m_visa.pfnClose(m_defaultRM);
         m_defaultRM = VI_NULL;
-        throw std::runtime_error("viOpen 失败 (" + address + "): " + desc);
+        throw std::runtime_error("viOpen 失败 (" + resource + "): " + desc);
     }
 
     ViUInt32 tmoMs = static_cast<ViUInt32>(timeout * 1000);

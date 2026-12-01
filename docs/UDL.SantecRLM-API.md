@@ -481,7 +481,7 @@ int WINAPI DriverCheckError(HANDLE hDriver, char* message, int messageSize);
 
 #### DriverSendCommand
 
-发送原始 SCPI 命令并接收响应。
+发送原始 SCPI 命令并接收响应。Santec 实例走适配层 `Query`/`Write`（USB/VISA/TCP），**不再**误走基类 socket（避免打断 VISA 会话）。含 `?` 的命令走查询，否则写命令。
 
 ```c
 BOOL WINAPI DriverSendCommand(HANDLE hDriver, const char* command,
@@ -746,7 +746,7 @@ cleanup:
 
 | 函数 | 说明 |
 |---|---|
-| `DriverBindRemoteDetector(h, preferredSerialUtf8)` | `POW:NUM?` + `POW:DET#:INFO?` 绑定 Remote Head；串号可选 |
+| `DriverBindRemoteDetector(h, preferredSerialUtf8)` | 绑定 Remote Head；串号空=启发式；非空必须 INFO 命中否则 FALSE |
 | `DriverSetChannelRouteMode(h, routeMode, externalSwitchNum)` | `0`=内部 `OUT:CLOS`；`1`=外部 `SWn:CLOS`（本工位用 `1,1`） |
 | `DriverTakeReferenceOnRoutes(h, override, il, length)` | 对已配置 channels×wavelengths 逐路光学参考；失败见下 |
 | `DriverGetLastFailedChannel(h)` | 最近失败路由通道号；`0`=无 |
@@ -779,7 +779,7 @@ DriverDisconnect → DestroyDriver
 2. **阻塞调用**: `DriverTakeReference`、`DriverTakeReferenceOnRoutes` 和 `DriverTakeMeasurement` 是阻塞函数。标准灵敏度模式下单波长测量约 5 秒。
 3. **灵敏度与速度**: 快速模式（0）约 1.5 秒但 RL 上限 75 dB；标准模式（1）约 5 秒但 RL 上限 85 dB。根据被测器件要求选择。
 4. **外部光开关**: 本工位 12/24 芯请用 `DriverSetChannelRouteMode(1,1)` + `ConfigureChannels(1..N)`，由测量/参考 API 内部切 SW1；勿仅依赖内部 `OUT:CLOS`。
-5. **探测器选择**: 工位优先 `DriverBindRemoteDetector`；手工时 `DriverSetDetector(2)` 等。勿默认死绑 DET1 当 Remote Head 存在时。
+5. **探测器选择**: 工位优先 `DriverBindRemoteDetector`；传错 serial 会失败（不再静默绑最高 index）。手工可用 `DriverSetDetector(2)`。
 6. **RLA/RLB 含义**: RLA 为位置A（近端）连接器的回波损耗，RLB 为位置B（远端）连接器的回波损耗，RLTotal 为整段光纤的总回波损耗。
 7. **光学参考失败**: `DriverTakeReferenceOnRoutes` 失败时用 `DriverGetLastFailedChannel` 取纤芯/通道号（Host 可提示「光缆Reference失败。光纤：Na/b」）。
 8. **测量读数失败**: `DriverTakeMeasurement` 在 IL/RL 读失败或 SW 路由失败时返回 `FALSE`；用 `DriverGetLastFailedChannel` 定位通道；勿在 `FALSE` 后仍把 `GetResults` 当有效 DUT 数据。

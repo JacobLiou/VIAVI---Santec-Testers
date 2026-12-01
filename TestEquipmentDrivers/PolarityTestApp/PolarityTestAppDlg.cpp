@@ -22,6 +22,35 @@ CPolarityTestAppDlg::CPolarityTestAppDlg(CWnd* pParent)
 {
 }
 
+namespace {
+
+// Driver callbacks pass UTF-8 (sources built with /utf-8). Some OS/VISA fragments may be ACP.
+// Never use CString::Format("%hs") on those bytes — that assumes the system ANSI code page.
+CString NarrowLogToWide(const char* utf8OrAcp)
+{
+    if (!utf8OrAcp || !utf8OrAcp[0])
+        return CString();
+
+    const int bytes = static_cast<int>(strlen(utf8OrAcp));
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8OrAcp, bytes, NULL, 0);
+    UINT cp = CP_UTF8;
+    if (n <= 0)
+    {
+        cp = CP_ACP;
+        n = MultiByteToWideChar(cp, 0, utf8OrAcp, bytes, NULL, 0);
+        if (n <= 0)
+            return CString();
+    }
+
+    CString out;
+    wchar_t* buf = out.GetBuffer(n);
+    MultiByteToWideChar(cp, (cp == CP_UTF8) ? MB_ERR_INVALID_CHARS : 0, utf8OrAcp, bytes, buf, n);
+    out.ReleaseBuffer(n);
+    return out;
+}
+
+} // namespace
+
 void WINAPI CPolarityTestAppDlg::LogThunk(int level, const char* source, const char* message)
 {
     RlmLogThunk(level, source, message);
@@ -39,8 +68,12 @@ void WINAPI CPolarityTestAppDlg::RlmLogThunk(int level, const char* source, cons
     case 2: lv = "警告"; break;
     case 3: lv = "错误"; break;
     }
+
     CString* line = new CString;
-    line->Format(_T("[%hs] %hs: %hs"), lv, source ? source : "", message ? message : "");
+    line->Format(_T("[%s] %s: %s"),
+        NarrowLogToWide(lv).GetString(),
+        NarrowLogToWide(source).GetString(),
+        NarrowLogToWide(message).GetString());
     if (!s_instance->PostMessage(WM_LOG_MESSAGE, 0, reinterpret_cast<LPARAM>(line)))
         delete line;
 }

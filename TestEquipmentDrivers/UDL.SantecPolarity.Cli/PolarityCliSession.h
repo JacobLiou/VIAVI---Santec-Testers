@@ -40,21 +40,40 @@ private:
     void LogError(System::String^ msg);
     int CopyToUtf8(System::String^ src, char* buffer, uint32_t capacity, uint32_t* required);
     void CleanupHardware();
-    // Prefer IsRDSP / preferred serial; never silently bind front-panel when RD-SP exists.
+    // Prefer IsRDSP / preferred serial; preferred miss returns nullptr (no silent fallback).
     Santec::Hardware::Devices::General::DeviceDetector^ SelectRemoteDetector(
         System::String^ preferredRdspSerial);
     void FillResults(System::Collections::Generic::IReadOnlyList<System::Nullable<int>>^ map,
                      System::Collections::Generic::List<int>^ expected,
                      System::Collections::Generic::List<bool>^ detected);
+    int MapExceptionToStatus(System::Exception^ ex);
+    void SetWaitTimeoutMs(uint32_t timeoutMs);
 
     template <typename T>
     T WaitTask(System::Threading::Tasks::Task<T>^ task)
     {
+        if (task == nullptr)
+            throw gcnew System::ArgumentNullException("task");
+        if (m_waitTimeoutMs > 0)
+        {
+            if (!task->Wait(static_cast<int>(m_waitTimeoutMs)))
+                throw gcnew System::TimeoutException("CLI async operation timed out");
+            return task->Result;
+        }
         return task->GetAwaiter().GetResult();
     }
 
     void WaitTask(System::Threading::Tasks::Task^ task)
     {
+        if (task == nullptr)
+            throw gcnew System::ArgumentNullException("task");
+        if (m_waitTimeoutMs > 0)
+        {
+            if (!task->Wait(static_cast<int>(m_waitTimeoutMs)))
+                throw gcnew System::TimeoutException("CLI async operation timed out");
+            task->GetAwaiter().GetResult(); // surface faulted task exceptions
+            return;
+        }
         task->GetAwaiter().GetResult();
     }
 
@@ -63,6 +82,9 @@ private:
     bool m_opened;
     volatile bool m_cancel;
     uint32_t m_fiberCount;
+    uint32_t m_connectTimeoutMs;
+    uint32_t m_mappingTimeoutMs;
+    uint32_t m_waitTimeoutMs;
     std::string m_lastError;
     std::string m_diagDir;
     SP_CLI_SNAPSHOT m_snapshot;

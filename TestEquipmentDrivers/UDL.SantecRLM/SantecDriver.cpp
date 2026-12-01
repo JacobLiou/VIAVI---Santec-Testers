@@ -983,6 +983,12 @@ bool CSantecDriver::BindRemoteDetector(const char* preferredSerialUtf8)
 
     if (chosen == 0)
     {
+        if (!preferred.empty())
+        {
+            m_logger.Error("BindRemoteDetector: preferred serial '%s' not found in POW:DET#:INFO?",
+                preferred.c_str());
+            return false;
+        }
         // Auto fallback: if multiple detectors, prefer highest index (often remote head).
         chosen = (count > 1) ? count : 1;
         try { chosenInfo = GetDetectorInfo(chosen); }

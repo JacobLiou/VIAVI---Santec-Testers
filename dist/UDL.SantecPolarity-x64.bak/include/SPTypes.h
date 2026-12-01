@@ -52,6 +52,13 @@ typedef enum SP_FIBER_STATUS
     SP_FIBER_ACQUISITION_ERROR
 } SP_FIBER_STATUS;
 
+#ifndef WINAPI
+#define WINAPI __stdcall
+#endif
+
+// level: 0=DEBUG 1=INFO 2=WARN 3=ERROR
+typedef void (WINAPI* SP_LogCallback)(int level, const char* source, const char* message);
+
 #pragma pack(push, 8)
 typedef struct SP_OPEN_OPTIONS
 {

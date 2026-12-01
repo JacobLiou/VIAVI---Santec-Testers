@@ -195,6 +195,10 @@ public:
     double ReadPower(int detectorNum, int wavelengthNm);
     double ReadMonitorPower(int wavelengthNm);
 
+    // Host raw SCPI via adapter/TCP (not base-class socket SendCommand).
+    std::string ScpiQuery(const std::string& command) { return Query(command); }
+    void ScpiWrite(const std::string& command) { Write(command); }
+
 protected:
     virtual bool ValidateConnection() override;
 

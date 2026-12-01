@@ -143,6 +143,43 @@
   <ItemGroup>
     <ResourceCompile Include="PolarityTestApp.rc" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="PolarityTestApp.exe.config" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
+  <!-- Win32 OutDir is $(Configuration)\; x64 is x64\$(Configuration)\ — same layout as UDL.SantecPolarity. -->
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
+    <PolarityNativeDir>$(ProjectDir)..\UDL.SantecPolarity\$(Configuration)\</PolarityNativeDir>
+    <RlmNativeDir>$(ProjectDir)..\UDL.SantecRLM\$(Configuration)\</RlmNativeDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <PolarityNativeDir>$(ProjectDir)..\UDL.SantecPolarity\x64\$(Configuration)\</PolarityNativeDir>
+    <RlmNativeDir>$(ProjectDir)..\UDL.SantecRLM\x64\$(Configuration)\</RlmNativeDir>
+  </PropertyGroup>
+  <Target Name="DeployPolarityRuntimeBesideExe" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)PolarityTestApp.exe.config"
+          DestinationFiles="$(OutDir)PolarityTestApp.exe.config"
+          SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <_PolarityRuntime Include="$(PolarityNativeDir)UDL.SantecPolarity.dll"
+                        Condition="Exists('$(PolarityNativeDir)UDL.SantecPolarity.dll')" />
+      <_PolarityRuntime Include="$(PolarityNativeDir)UDL.SantecPolarity.Cli.dll"
+                        Condition="Exists('$(PolarityNativeDir)UDL.SantecPolarity.Cli.dll')" />
+      <_PolarityRuntime Include="$(PolarityNativeDir)Santec.Core.dll"
+                        Condition="Exists('$(PolarityNativeDir)Santec.Core.dll')" />
+      <_PolarityRuntime Include="$(PolarityNativeDir)Santec.Hardware.dll"
+                        Condition="Exists('$(PolarityNativeDir)Santec.Hardware.dll')" />
+      <_PolarityRuntime Include="$(PolarityNativeDir)TIS.Imaging.ICImagingControl35.dll"
+                        Condition="Exists('$(PolarityNativeDir)TIS.Imaging.ICImagingControl35.dll')" />
+      <_PolarityRuntime Include="$(ProjectDir)..\UDL.SantecPolarity.Cli\libs\common\TIS.Imaging.ICImagingControl35.dll"
+                        Condition="!Exists('$(PolarityNativeDir)TIS.Imaging.ICImagingControl35.dll') And Exists('$(ProjectDir)..\UDL.SantecPolarity.Cli\libs\common\TIS.Imaging.ICImagingControl35.dll')" />
+      <_PolarityRuntime Include="$(RlmNativeDir)UDL.SantecRLM.dll"
+                        Condition="Exists('$(RlmNativeDir)UDL.SantecRLM.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PolarityRuntime)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'@(_PolarityRuntime)' != ''" />
+  </Target>
 </Project>

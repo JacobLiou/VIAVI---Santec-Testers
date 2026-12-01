@@ -68,12 +68,14 @@ SP_Open → …                                 # 下一 DUT 极性（可选）
 |---|---|
 | `SP_OK` | 成功 |
 | `SP_E_INVALID_ARGUMENT` / `SP_E_INVALID_STATE` | 参数或生命周期错误 |
-| `SP_E_DEVICE_BUSY` | 全局 RLM 锁被占用 |
+| `SP_E_DEVICE_BUSY` | 全局 RLM 锁被占用（非递归；同线程二次占用也会失败） |
+| `SP_E_PROFILE_MISMATCH` | 期望 map 文件缺失或纤芯数不匹配（不再静默改成 straight） |
 | `SP_E_RDSP_NOT_FOUND` / `SP_E_RLM_*` / `SP_E_OSX_*` | 硬件校验 / 发现失败 |
-| `SP_E_TIMEOUT` | 超时 |
+| `SP_E_TIMEOUT` | 超时（`connectTimeoutMs` / `mappingTimeoutMs` >0 时生效） |
 | `SP_E_CANCELLED` | 用户取消 |
 | `SP_E_MAPPING_FAILED` | 官方 Mapping 失败 |
 | `SP_E_COMMUNICATION` / `SP_E_DEVICE_ERROR` | 通信或设备错误 |
+| `SP_E_HARDWARE_NOT_SUPPORTED` | 硬件不支持 / preferred 探测器序列号未命中 |
 | `SP_E_INTERNAL` | 内部错误 |
 
 完整枚举见 `SPTypes.h`。
@@ -88,10 +90,10 @@ SP_Open → …                                 # 下一 DUT 极性（可选）
 |---|---|
 | `structSize` / `version` | 填 `sizeof` / `1` |
 | `stationIdUtf8` | 工位 ID，可空 |
-| `rlmSerialUtf8` | RLM 序列号，**建议必填** |
-| `rdspSerialUtf8` | RD-SP 序列号，可空 |
-| `profilePathUtf8` | `straight` / `reverse` / CSV 期望映射文件路径；可空=直通 |
-| `connectTimeoutMs` / `operationTimeoutMs` / `mappingTimeoutMs` | 超时（ms；部分尚未强制执行） |
+| `rlmSerialUtf8` | RLM 序列号，**建议必填**（Open 后会按设备 SN 换锁） |
+| `rdspSerialUtf8` | 可空=自动选；非空则必须在探测器 INFO 中命中，否则 Open 失败 |
+| `profilePathUtf8` | `straight` / `reverse` / CSV 路径；可空=直通；文件坏或 token 数≠fiberCount → `SP_E_PROFILE_MISMATCH` |
+| `connectTimeoutMs` / `mappingTimeoutMs` | 超时（ms；0=不限制；Open/RunMapping 的异步等待会强制执行） |
 | `rlmAddressUtf8` | RLM **IPv4**；空=USB 发现，非空=`TryDetectIPDeviceAsync` |
 | `fiberCount` | `12` 或 `24`；`0`=12 |
 

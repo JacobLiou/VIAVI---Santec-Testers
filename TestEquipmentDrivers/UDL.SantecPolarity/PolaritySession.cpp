@@ -72,10 +72,13 @@ void CPolaritySession::PullCliError()
 {
     if (!m_cli.IsLoaded() || !m_cli.GetLastErrorMsg || !m_cliHandle)
         return;
-    char buf[512];
     uint32_t required = 0;
-    if (m_cli.GetLastErrorMsg(m_cliHandle, buf, sizeof(buf), &required) == SP_OK && buf[0])
-        SetError(buf);
+    m_cli.GetLastErrorMsg(m_cliHandle, NULL, 0, &required);
+    if (required == 0)
+        return;
+    std::vector<char> buf(required + 1, 0);
+    if (m_cli.GetLastErrorMsg(m_cliHandle, buf.data(), required, &required) == SP_OK && buf[0])
+        SetError(buf.data());
 }
 
 SP_STATUS CPolaritySession::CopyUtf8(const std::string& src, char* buffer, uint32_t capacity, uint32_t* required)
@@ -109,8 +112,12 @@ void CPolaritySession::BuildReverseExpected(uint32_t fiberCount)
 
 bool CPolaritySession::LoadExpectedFromProfile(const char* profilePathUtf8, uint32_t fiberCount)
 {
+    // Empty / omitted → straight 1..N (valid default for Host).
     if (!profilePathUtf8 || !profilePathUtf8[0])
-        return false;
+    {
+        BuildDefaultExpected(fiberCount);
+        return true;
+    }
 
     // Literal keyword (TestApp / integrators)
     std::string key = profilePathUtf8;
@@ -129,10 +136,12 @@ bool CPolaritySession::LoadExpectedFromProfile(const char* profilePathUtf8, uint
 
     std::ifstream in(profilePathUtf8);
     if (!in)
+    {
+        m_expectedMap.clear();
         return false;
+    }
 
     m_expectedMap.clear();
-    std::string token;
     char ch;
     std::string cur;
     while (in.get(ch) || !cur.empty())
@@ -155,7 +164,7 @@ bool CPolaritySession::LoadExpectedFromProfile(const char* profilePathUtf8, uint
     }
     if (m_expectedMap.size() != fiberCount)
     {
-        BuildDefaultExpected(fiberCount);
+        m_expectedMap.clear();
         return false;
     }
     return true;
@@ -213,7 +222,16 @@ SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
         m_fiberCount = options->fiberCount;
     }
     if (!LoadExpectedFromProfile(options->profilePathUtf8, m_fiberCount))
-        BuildDefaultExpected(m_fiberCount);
+    {
+        SetError("Expected map profile missing or fiber count mismatch");
+        PolarityLog::Errorf("Native", "Open profile mismatch path=%s fibers=%u",
+            options->profilePathUtf8 ? options->profilePathUtf8 : "(null)", m_fiberCount);
+        m_cli.Destroy(m_cliHandle);
+        m_cliHandle = NULL;
+        m_cli.Unload();
+        m_rlmLock.Release();
+        return SP_E_PROFILE_MISMATCH;
+    }
 
     PolarityLog::Infof("Native", "Open start fibers=%u link=%s sn=%s profile=%s",
         m_fiberCount,
@@ -269,6 +287,31 @@ SP_STATUS CPolaritySession::Open(const SP_OPEN_OPTIONS* options)
         // Keep caller-selected fiberCount / expected map; only fill empty serial from device.
         if (m_rlmSerial.empty() && snap.rlmSerial[0])
             m_rlmSerial = snap.rlmSerial;
+    }
+
+    // Re-key station lock to device serial when Open used empty/address key.
+    if (snap.rlmSerial[0])
+    {
+        const std::string deviceSn = snap.rlmSerial;
+        const std::string curKey = m_rlmLock.OwnedKey();
+        if (_stricmp(curKey.c_str(), deviceSn.c_str()) != 0)
+        {
+            if (!m_rlmLock.Rekey(deviceSn.c_str()))
+            {
+                SetError("RLM device lock busy when re-keying to device serial");
+                PolarityLog::Errorf("Native", "Open rekey busy deviceSN=%s oldKey=%s",
+                    deviceSn.c_str(), curKey.empty() ? "(empty)" : curKey.c_str());
+                if (m_cli.Close)
+                    m_cli.Close(m_cliHandle);
+                m_cli.Destroy(m_cliHandle);
+                m_cliHandle = NULL;
+                m_cli.Unload();
+                m_rlmLock.Release();
+                return SP_E_DEVICE_BUSY;
+            }
+            PolarityLog::Infof("Native", "Open rekeyed lock %s -> %s",
+                curKey.empty() ? "(empty/UNKNOWN)" : curKey.c_str(), deviceSn.c_str());
+        }
     }
 
     m_opened = true;
@@ -343,6 +386,10 @@ SP_STATUS CPolaritySession::RunMapping()
         static_cast<uint32_t>(m_expectedMap.size()));
     if (rc != SP_OK)
     {
+        // Never leave previous DUT summary/fibers visible after a failed run.
+        m_fibers.clear();
+        m_diagnosticPaths.clear();
+        ZeroSummary(&m_summary);
         PullCliError();
         if (m_lastError.empty())
             SetError("SP_Cli_RunMapping failed");
